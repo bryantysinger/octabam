@@ -39,8 +39,9 @@ copy `recmtrx.strd`. Big-endian, as the existing side files:
 
 2,576 bytes in all. A file with another magic, version or length, or a
 failing CRC, is refused with `store_refuse` and never written over; its
-banks start at the default record. That takes the next client id, 12, and
-its line in `store_info_text` (`RECMTRX.WORK`, "MTRX routings").
+banks start at the default record. Its client number comes from STORE's
+registry, as SCALES' does, with a line in `store_info_text`
+(`RECMTRX.WORK`, "MTRX routings").
 
 ## STORE events
 
