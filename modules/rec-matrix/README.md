@@ -34,7 +34,16 @@ clicking. Needs BRAIN in the image (the matrix is kept in the project's
    stereo inputs, then the mono inputs, then MAIN and CUE.
 4. The **track keys** move to another recorder's row, and **UP** and
    **DOWN** step through the rows: UP toward T1, DOWN toward T8, stopping
-   at the ends. The track keys light the active track either way.
+   at the ends. While the matrix is open the track keys show each
+   buffer's state: green playing, red recording, amber both (red full,
+   green 8 of 15), off stopped. The active track is bright and the others
+   dim (6 of 15); the active track stopped glows dim yellow (6/6), so the
+   row stays visible. A track with its audio muted (FUNC + track) flashes
+   its colour on the beat, lit one beat and dark the next, while its
+   buffer plays or records; stopped, the flash holds. Stock's own
+   track-key painters are gated while the matrix is open. The title bar
+   shows the active buffer's state with stock's track status icon, after
+   REC BUF *n*, title and icon centred as one group.
 5. **LEFT** and **RIGHT** set QUANT, when a change takes over while the
    sequencer plays: OFF (at once), 1/2 TRIG, 1 TRIG, 2, 3 or 4 TRIGS,
    stopping at the ends. The first press shows the setting in a toast over

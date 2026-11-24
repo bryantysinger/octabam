@@ -160,18 +160,101 @@ The rows also appear in **BRAIN > SETTINGS** as REC1 to REC8, one number
 per recorder, along with QUANT. The number is the row in a coded form and
 reads negative when CUE is selected; the matrix is the place to edit rows.
 
-## Examples
+## Typical routings
 
-**Sound on sound with your own mix.** T1 is a FLEX track on recorder 1,
-looping. Recorder 1's row: T1 and AB. Each pass records the loop and your
-input together, the same as stock's SRC3 = T1 with INAB = AB. Add T5 to the
-row to fold a drum track into the loop as well, or CUE to fold in whatever
-you send to CUE.
+A row is written below as the sources it selects: **R1: T1 + AB** means
+recorder 1's row has T1 and AB turned on (trigs 1 and 9). In each case the
+recorder's SRC3 is MTRX, and INAB and INCD are off unless stated.
 
-**A resampling chain.** T2 records T1, T3 records T2, and so on: rows 2 to
-8 each select the previous track. Each buffer can add its own extras, such
-as an input or CUE, to what the track before it holds.
+### Sound-on-sound looping
 
-**Switching sources live.** Set QUANT to 1 TRIG, open the matrix during a
-long take and move a row from AB to CD on the beat to switch instruments,
-or turn MAIN on for a bar to capture the whole mix.
+**One loop.** T1 is a FLEX track playing recorder 1's buffer, with a
+recorder trig and a playback trig on step 1 and RLEN as long as the loop.
+
+- **R1: T1 + AB.** Each pass records the loop as it plays, plus your
+  input: overdubbing, the same as stock's SRC3 = T1 with INAB = AB. How
+  much of the old loop survives each pass is set by the track's level
+  settings, as on stock.
+- A mono instrument on A alone: **R1: T1 + A** records it on both sides.
+  Two mono sources on A and B that you want centred: **R1: T1 + A + B**
+  folds them to mono.
+
+**Two loopers.** A guitar on AB and a synth on CD, each with its own loop:
+
+- **R1: T1 + AB** and **R2: T2 + CD**. T1 and T2 are FLEX tracks on
+  their own buffers. Each loop hears only its own instrument.
+- To let one bleed into the other, add the other track: **R2: T2 + T1 +
+  CD** prints the guitar loop into the synth loop on every pass.
+
+**Overdub or replace, on the trigs.** In a looping row, the track's own
+trig decides whether the old loop is kept:
+
+- **R1: T1 + AB** overdubs.
+- **R1: AB** replaces: the pass records the input alone, writing over
+  the loop.
+
+With the matrix open during a take, press trig 1 to switch between the two.
+The switch fades, so it doesn't click, and with QUANT set it lands on the
+beat: punch in a fresh bar, then press trig 1 again to go back to layering.
+
+**A chain of loops.** Each track records the one before it, so a phrase
+moves down the tracks pass by pass, in the manner of a tape delay with
+several heads:
+
+- **R2: T1**, **R3: T2**, **R4: T3**, and so on, each track playing its
+  own buffer.
+- Add an input to any row (**R3: T2 + AB**) to play into the chain at
+  that point, or close the loop with **R1: T7 + AB** so the last track
+  feeds the first.
+
+### Submixes to a buffer
+
+Track sources are taken after FX2 and before the track's level, as stock's
+SRC3 takes them, so a submix keeps each track's effects and ignores where
+its level knob or the crossfader sit.
+
+- **A drum stem.** Drums on T5 to T8: **R8: T5 + T6 + T7 + T8**. Record
+  one pattern length to get the drums as one sample, effects included,
+  for chopping or slicing later.
+- **Everything but one track.** To resample the pattern while replacing
+  T1, select every other track: **R1: T2 + T3 + ... + T8**. MAIN would
+  take T1 too, and the inputs heard through the mixer.
+- **Tracks without the inputs.** MAIN includes whatever the mixer's DIR
+  settings send from the inputs. Selecting the tracks one by one gives the
+  mix without them.
+- **An instrument with its effect, plus the dry signal.** A THRU track on
+  T3 playing AB through FX1 and FX2: **R3: T3 + AB** records the
+  processed and the dry signal together, as a parallel blend.
+- **CUE as a bus.** Send tracks to CUE (CUE + track) and record **CUE**:
+  which tracks are in the submix is then set on the cue keys while you
+  play, and the row stays the same. **CUE + AB** adds your input to it.
+
+Each source enters at full level, so a submix of several loud tracks can
+clip. Bring the tracks down at their AMP or sample settings, or use CUE
+and the cue level, when a submix needs headroom.
+
+### Performance
+
+With the matrix open, the sixteen trigs work as a switchboard for what each
+buffer hears. A few ways to use it while the sequencer runs:
+
+- **Switch instruments into a loop.** **R1: T1 + AB** for the guitar
+  verse, then swap AB for CD on the beat to layer the synth into the same
+  loop. With QUANT at 1 TRIG or more the change lands on the grid.
+- **Capture a moment.** Turn MAIN on for a bar in a row that is recording
+  to drop the whole mix into the loop, then turn it off again.
+- **Play over a loop without adding to it.** In a sound-on-sound row,
+  turn the input off (**R1: T1**): the loop keeps recording itself, at
+  the level the track gives it each pass, with nothing added while you
+  play live over it. Turn the input back on, on the beat, to layer again,
+  with no need to re-arm the recorder.
+- **Move between rows quickly.** Track keys or UP and DOWN change which
+  row the trigs edit, and the track keys show which buffers are recording
+  (red) and playing (green), so you can see where an edit will land.
+- **Prepare the next routing.** A row can be edited while its track's
+  SRC3 is still something else. Set it up, then switch SRC3 to MTRX when
+  you want it.
+
+QUANT is shared by all recorders. Set it once for the set you are playing:
+OFF for hand-timed changes, 1/2 or 1 TRIG for edits that land on the beat,
+2 to 4 TRIGS to press a change early and have it arrive later.
