@@ -77,6 +77,14 @@ def selection():
     check(bridged({RL}) == () and bridged({RL, RTM, THR}) == (), "RELOAD_FROM_PROJECT without FREE LOOP: no bridge")
     check(bridged({"OCTA303", "WAVE CF"}) == ("chrom_pitch", "machine_rows"), "OCTA303 + WAVE CF: chrom_pitch and machine_rows")
     check(bridged({"ANALOG BD", "DRUMMER"}) == (), "ANALOG BD + DRUMMER: no bridge (MACHINES holds their rows)")
+    check(bridged({"REC MATRIX", "BAR LED"}) == ("beat_led",), "REC MATRIX + BAR LED: beat_led only")
+    check(bridged({"REC MATRIX"}) == () and bridged({"BAR LED"}) == (), "REC MATRIX or BAR LED alone: no bridge")
+    check(DECL["select"]({"REC MATRIX", "BAR LED"})["overrides"] == (schema.Override(0x40056F24, "BAR LED"),),
+          "beat_led: BAR LED's claim at 0x40056f24 overridden, REC MATRIX's detour stays")
+    rmx = registry.modules()["REC MATRIX"]
+    check(rmx.select({"REC MATRIX"}) == {} and
+          dict(rmx.select({"REC MATRIX", "BAR LED"})["linked"][1].defsyms) == {"HK_BEAT_LED": 1},
+          "REC MATRIX's editor unit carries HK_BEAT_LED only beside BAR LED")
     check(bridged({"SCOPE"}) == (), "SCOPE alone keeps its own site handlers")
     check(bridged({"SCOPE", "TUNER"}) == ("scope_tuner",), "SCOPE + TUNER share TEMPO, frame and UI through HOOKS")
     check(DECL["select"](set()) == {"linked": (), "detours": (), "symbol_refs": (), "overrides": (), "pokes": ()},

@@ -1072,6 +1072,7 @@ def main():
              "trackpatterns-core": (),   # TRACK PATTERNS on the core modules and the 14 stock effects, which gives up nothing
              "free-loop": (),   # FREE LOOP: ColdFire, no DSP words, on the 14 stock effects
              "drummer": (), "drummer-probe": (),   # DRUMMER (+ STORE) and its probe: ColdFire, no DSP words
+             "rec-matrix": (),   # REC MATRIX: ColdFire, no DSP words, on the 14 stock effects
              "lazy-chop": (),   # LAZY CHOP (+ BUFFER SAVER): ColdFire, no DSP words, on the 14 stock effects
              "chop-tempo": (),   # LAZY CHOP TEMPO (+ LAZY CHOP): ColdFire, no DSP words, on the 14 stock effects
              "lock-edit": (), "zoom-keep": (), "src3-key": (),   # LOCK EDIT, ZOOM KEEP, SRC3 KEY: ColdFire, no DSP words, on the 14 stock effects
