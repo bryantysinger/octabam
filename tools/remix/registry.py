@@ -13,6 +13,7 @@ no clone, no words; the build writes only their chooser row.
 
 from __future__ import annotations
 
+import os
 import pathlib
 import dataclasses
 import sys
@@ -317,6 +318,12 @@ def remix(name: str | None):
     # id and no region word.
     if schema.BRAIN_KEY in r.modules and REMIX_SWITCH not in r.modules and REMIX_SWITCH in known:
         r = dataclasses.replace(r, modules=r.modules + (REMIX_SWITCH,))
+    # A JOINED PAIR'S BRIDGE (schema.Module.joins): MIDI LOOPBACK with MIDI
+    # SCENES takes MIDI LOOPBACK SCENES. Its own requires are the remix's to
+    # carry, so a selection without them is refused by the ledger by name.
+    for jb in known.values():
+        if jb.joins and jb.key not in r.modules and set(jb.joins) <= set(r.modules):
+            r = dataclasses.replace(r, modules=r.modules + (jb.key,))
     # HOOKS WITH EVERY BRIDGED PAIR: when two selected modules claim one stock
     # site that a bridge in modules/hooks joins, HOOKS owns the site and calls
     # both (schema.Override). Appended before MEMORY: its bridge is a DRAM unit.
@@ -328,7 +335,34 @@ def remix(name: str | None):
     if MEMORY not in r.modules and MEMORY in known and any(
             u.dram for k in r.modules for u in getattr(known[k], "linked", ())):
         r = dataclasses.replace(r, modules=r.modules + (MEMORY,))
+    fx2_order(r, known)                 # refuses an fx2 that is not every FX2 row once
     return r
+
+
+def fx2_order(r, mods) -> list[str]:
+    """The FX2 chooser's rows in panel order: `Remix.fx2` when the remix sets
+    it, else its menu modules in `modules` order. A hidden module has no row.
+    The ONE definition the build and every verifier share; it refuses an fx2
+    that leaves out a row or names a module with none."""
+    hidden = getattr(r, "hidden", ())
+    rows = [k for k in r.modules if mods[k].menu is not None and k not in hidden]
+    fx2 = getattr(r, "fx2", ())
+    if not fx2:
+        return rows
+    missing = [k for k in rows if k not in fx2]
+    extra = [k for k in fx2 if k not in rows]
+    if missing or extra:
+        raise SystemExit(
+            f"remix {r.name!r}: fx2 lists every FX2 row exactly once"
+            + (f"; it leaves out {', '.join(missing)}" if missing else "")
+            + (f"; {', '.join(extra)} has no FX2 row" if extra else ""))
+    return list(fx2)
+
+
+def name_tag(r) -> bool:
+    """Whether names whose MenuEntry asks for it (`build_tag`) carry the build
+    number: the remix's `name_tag`, or any build run with NAMETAG=1."""
+    return os.environ.get("NAMETAG") == "1" or r.name_tag
 
 
 def remix_names() -> list[str]:

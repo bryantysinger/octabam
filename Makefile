@@ -210,6 +210,13 @@ emu-cf: ## Build and run the headless ColdFire machine (tools/emu/ot_emu) -- boo
 	$(PY) tools/verify/reach.py --stamp-port
 	./out/emu/ot_emu --image $(if $(IMAGE),$(IMAGE),out/raw/section_3_MAIN_OS.bin)
 
+.PHONY: frames
+frames: ## Replay a project in the port: which frames ran long, and what ran in them (PROJECT=dir [SCRIPT= IMAGE= BUILD_LOG= DSP=1 AUDIO=0 MKII=1 BANK=])
+	@[ -n "$(PROJECT)" ] || { echo "make frames PROJECT=<project dir> [SCRIPT=keys.script] ..."; exit 2; }
+	PATH="$(HOME)/.local/m68k-elf/bin:$$PATH" $(PY) tools/emu/frames.py "$(PROJECT)" $(if $(SCRIPT),--script "$(SCRIPT)") \
+		$(if $(IMAGE),--image "$(IMAGE)") $(if $(BUILD_LOG),--build-log "$(BUILD_LOG)") $(if $(DSP),--dsp) \
+		$(if $(filter 0,$(AUDIO)),--no-audio) $(if $(MKII),--mkii) $(if $(BANK),--bank $(BANK))
+
 .PHONY: verify-one-bus
 verify-one-bus: ## THE ONE AUX BUS on both cores: chain, each host's print, WET passthrough, T8 refusal, no station sends (~2 min)
 	python3 tools/verify/verify_one_bus.py
@@ -447,6 +454,10 @@ accept: ## Strict local acceptance + JSON report: REMIX=<one>, or REMIXES="a b c
 verify-docs: ## The rendered tables are current and every link between tracked files resolves (no firmware; CI runs it)
 	python3 tools/verify/verify_docs.py
 
+.PHONY: lint
+lint: ## Syntax and undefined names under the Python floor (pyproject.toml [tool.ruff]; needs ruff: uvx ruff, pip install ruff)
+	$(if $(shell command -v ruff),ruff,uvx ruff) check .
+
 .PHONY: test-acceptance
 test-acceptance: ## Firmware-free tests of the acceptance runner and the reach classifier
 	python3 -m unittest discover -s tools/verify/tests -p 'test_*.py' -v
@@ -530,7 +541,7 @@ ci-emu-tree:
 	ctest --test-dir out/emu-ci --output-on-failure -E '^(rtos|dsp|repitch-stock|repitch-patch)$$'
 
 .PHONY: ci
-ci: test-acceptance verify-docs ci-dsp ci-emu ## Everything CI runs, locally
+ci: lint test-acceptance verify-docs ci-dsp ci-emu ## Everything CI runs, locally
 	@# The gate list only, as the CI job prints it: `make reach RUN=1` runs
 	@# `make ci` when the Makefile or the workflow changes, and an inherited
 	@# RUN=1 made this reach run the whole list again, recursively.

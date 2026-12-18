@@ -109,7 +109,7 @@ Layout (words are `X:` or `P:` as in the window, which aliases):
 | `x:$33da3 + 8 k` (k = 0..4 in octabam, in the clear gap; DLCOPY follows the last) | effect k's entry: +0 BOUND (`$b0a5ed`), +1 real init, +2 real proc, +3 first window word, +4 the word after |
 | `x:$2900` | staging: doorbell, k, destination offset, N, init offset, proc offset, then 2 N halfwords (code word as high 16 bits, then low 8), then the sum of the code words modulo 2^24 in the same form. Addresses are offsets into the window |
 | `x:$3f00..$3f4c` | the stub's per-instance flags and saved registers; `x:$3dc0..$3e3f` the guard's state words and base cells, `x:$3fd0..$3fea` the trampolines' words, the guard's scratch and the copier's saved `b` |
-| `P:0x33dcb..0x33e55` | DLCOPY (138 words; in `test/dlspike`, with four entries, `0x33dc3..0x33e4d`); in octabam KEYBUS at `0x33e5e..0x33e6f`; the stub follows at `window_loader` (`0x33e6f`; `0x33e56` in `test/dlspike`), then the guard's trampolines for payload A and B with their two shared loaders, the reverbs' records (stock init, stock proc, extent; three words a reverb and payload), then its body, then the hook stubs (to `0x33ffd` in octabam, build report of: 9 words free between DLCOPY and KEYBUS, 3 at the top) |
+| `P:0x33dcb..0x33e55` | DLCOPY (138 words; in `test/dlspike`, with four entries, `0x33dc3..0x33e4d`); in octabam KEYBUS at `0x33e55..0x33e70`; the stub follows at `window_loader` (`0x33e70`; `0x33e56` in `test/dlspike`), then the guard's trampolines for payload A and B with their two shared loaders, the reverbs' records (stock init, stock proc, extent; three words a reverb and payload), then its body, then the hook stubs (to `0x33ffe` in octabam: none free between DLCOPY and KEYBUS, 2 at the top) |
 | `P:0x37da3..0x37eff` | LOAD METER's DSP half (A and B) |
 | top of each slot | the effects, not uploaded: SPECTRUM `0x33820` (slot of T7), CHARACTER `0x37820` (T8), MODULATION `0x3b820` (T3), TRANSIENT `0x3fe00` (T4). The loader and LOAD METER sit above `0x33da3` and `0x37da3` in the first two slots, so those hold at most 1,411 words from `0x3820` (SPECTRUM, the larger of the two placed there, is 1,399); the third and fourth hold 2,016 |
 
@@ -122,8 +122,8 @@ records are left out of payload A's upload and written to `out/dsp/demand_record
 
 ## SIDECHAIN_COMPRESSOR: a hooked, soft demand effect; port and `dsp_host` only)
 
-Source: Zac-Kyoti/octatrack-kyoti-fw#4 (opt-in `FORM = SHARED`: one core-independent copy). octabam carries it in COMPRESSOR's row as a
-demand effect with one home at `P:0x3f820` (1,711 words: 620 code, 65 table, 1,026 key window and counters as zeros), PLACE = DRAM.
+Source: Zac-Kyoti/octatrack-kyoti-fw, opt-in `FORM = SHARED`: one core-independent copy. octabam carries it in COMPRESSOR's row as a
+demand effect with one home at `P:0x3f820` (1,712 words: 620 code, 66 table, 1,026 key window and counters as zeros), PLACE = DRAM.
 
 It has no dispatch entry of its own: `MenuEntry.stock_dsp` makes the row COMPRESSOR's, COMPRESSOR's stock init and proc stay, and four
 `DspHook`s reach SC's code. So the block is loaded like any demand effect, and something resident has to sit in front of each hook.
@@ -315,7 +315,7 @@ Each says what it removes and what it costs.
   reload, paste, program change.
 - **No idle pass when nothing changed.** The pass costs about 1,000 instructions every ping-0 frame with five effects
   (estimated), about 1 % of a frame. It can be skipped while the 16 live ids equal the last pass's and no counter runs.
-- **Smaller blocks.** A block's send and copy cost grows with its words. SIDECHAIN_COMPRESSOR's block is 1,711 words, and
+- **Smaller blocks.** A block's send and copy cost grows with its words. SIDECHAIN_COMPRESSOR's block is 1,712 words, and
   1,026 of them are its key window and counters as zero words. A fill in the message instead of those words would cut its
   send by 60 %, and the copier would write the zeros in a one-instruction loop instead of decoding them (estimated). Each
   effect's code, tables and zero data are not yet measured.
@@ -350,7 +350,7 @@ Each says what it removes and what it costs.
   Either the copier zeroes the `$400` words (one more frame of core B work, at a copy-frame peak already measured at 99.8 %) or the code keeps a per-core
   "warm" count reset when it first runs after a load. 
 - SIDECHAIN_COMPRESSOR: load cost. The bodies run from the window, about +47 cycles a sample a core on an MKI (Zac, `KYOTI_BP303_SCOPE.md` 3a), plus
-  the stubs on every track every block. Not measured on octabam. The copy-frame cost of a 1,711-word block is not measured.
+  the stubs on every track every block. Not measured on octabam. The copy-frame cost of a 1,712-word block is not measured.
 - Demand pressure: five demand effects over four blocks; SC and MODULATION want the same two. Which loses in a full project is the pump's
   first-home rule; not measured.
 - Cross-core timing of the SC key window is a hardware question (the emulator runs one core).

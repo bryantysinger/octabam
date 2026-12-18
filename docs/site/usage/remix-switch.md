@@ -1,13 +1,33 @@
-Boots an OS image from the card without writing the flash. Each `.RMX`
-file in `/BRAIN/REMIXES/` is a raw OS image.
+This module boots an OS image directly from the CF card without writing to
+flash memory. Each `.RMX` file in `/BRAIN/REMIXES/` is a raw OS image.
 
 ## Operation
 
-BRAIN > REMIXES lists the `.RMX` files in order. The one whose name
-matches the running image (case and spaces ignored) shows `RUNNING` at the
-right. Press [YES] to be asked `BOOT <NAME>?`; [YES] again boots it
-without writing the flash. After a switch, a `FLASHED` separator shows the
-image that a power-cycle returns to.
+Open **BRAIN > REMIXES** to see the `.RMX` files listed in order. The list
+holds up to 96 files; move images you no longer use out of `/BRAIN/REMIXES/`
+so that a new one is not left off. The entry
+whose name matches the currently running image (ignoring case and spaces) is
+marked `RUNNING` on the right. Press **[YES]** to bring up the `BOOT <NAME>?`
+prompt, then press **[YES]** again to boot it without writing to flash. After
+switching images, a `FLASHED` separator indicates the image that the unit will
+return to after a power cycle.
 
-The image you switch to need not carry this module: stock 1.40C itself is
-a valid target.
+If the DSP has stopped (no audio output and the sequencer is stuck on a step),
+the switch is blocked with `DSP STOPPED: REBOOT` and the unit does not reset.
+Your selection is already saved, so power-cycling the unit boots it. If a card
+read comes up short, the switch fails with `IO ERROR`. The switcher reads
+each file twice and compares the two reads; if they keep disagreeing, the
+switch is refused and the card should be checked.
+
+After a failed switch, BRAIN > REMIXES shows why on a line of its own until
+the next switch:
+
+- `LAST SWITCH: DSP STOP`: the DSP had stopped, as above.
+- `LAST SWITCH: CARD READ`: the file read differently each time.
+- `LAST SWITCH: HUNG`: the new image hung while it booted. The unit resets
+  itself after 8 to 16 seconds and starts the flashed image, without switching
+  again. This needs a flashed image and a target that both carry this
+  version of the module; an older target can still hang until a power-cycle.
+
+The target image does not need to include this module; stock 1.40C is a valid
+target.

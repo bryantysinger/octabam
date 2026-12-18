@@ -11,7 +11,7 @@ Builds the remix (the HOME image: what NOR would hold), then:
            no module's DRAM region overlaps the image stage, and the
            reserve reaches past it (a region may sit above the stage:
            STEM REC's 8 MiB ring has no room below it)
-  ui       an MKII (`--mkii`: the reset sends the panel `60 02` first) with a
+  ui       an MKII (`--mkii`; the reset sends the panel `60 02` first, on either model) with a
            card holding ABCDEFGHIJKLMNO.RMX (19 characters, the longest name `make image`
            writes: 15 + .RMX; the user's own stock MAIN OS, copied
            at run time); PROJ opens MAIN MENU > BRAIN (the list in /BRAIN/REMIXES/, scanned),
@@ -154,6 +154,10 @@ def main():
         print(f"  [{'PASS' if ok else 'FAIL'}] verify_remix_switch: {label}{'  (' + detail + ')' if detail else ''}")
 
     def boot(tag, preload, watch, dumps, extra=(), max_instr=150_000_000):
+        # A mailbox in memory is what a soft reset leaves: the gate reads
+        # RSR SOFT then. A run without one boots from power-on (POR).
+        if any(a == MBOX for a, _ in preload) and "--rsr" not in extra:
+            extra = [*extra, "--rsr", "0x20"]
         args = [str(EMU), "--image", str(home), "--max", str(max_instr),
                 "--watch-pc", ",".join(f"0x{a:x}" for a in watch)]
         if preload:
@@ -200,7 +204,7 @@ def main():
     status = lambda mb: mb[C["MB_STATUS"]:C["MB_STATUS"] + 4].decode("latin1")
     magic = lambda mb: struct.unpack(">I", mb[:4])[0]
     ST = {k: struct.pack(">I", C[k]).decode() for k in ("ST_BOOT", "ST_RUN", "ST_NONE", "ST_SIZE",
-                                                         "ST_BVER", "ST_HASH")}
+                                                         "ST_BVER", "ST_HASH", "ST_HUNG")}
 
     # ---- layout: nothing the platform places lands on the switch's pages --
     lay = json.loads((ROOT / "out/platform/layout.json").read_text())
@@ -243,7 +247,7 @@ def main():
         send(f"key {code:#x} up", pause)
 
     key(KEY_NO, 250)                                   # the boot's date prompt
-    key(KEY_PROJ, 400)                                 # an MKII: the reset sends the panel `60 02`
+    key(KEY_PROJ, 400)                                 # the reset sends the panel `60 02` (both models)
     for _ in range(4):
         key(KEY_DOWN)                                  # root: PROJECT SYSTEM CONTROL MIDI [BRAIN]
     key(KEY_YES, 300)                                  # into BRAIN's pane: the cursor on TEMPLATES
@@ -272,7 +276,7 @@ def main():
           struct.unpack(">I", d.get("rmxn", b"\0\0\0\0"))[0] == 3, d.get("rmxn", b"").hex())
     check("ui: the pane's switch syncs the project first (SYNC TO CARD posted), as OS UPGRADE does",
           hits.get(0x40022CD4, 0) >= 1, f"{hits.get(0x40022CD4, 0)}x")
-    check("ui: an MKII sends the panel its two start-up bytes (`60 02`) before the reset",
+    check("ui: the reset sends the panel its two start-up bytes (`60 02`) first",
           hits.get(rt["putpanel"]) == 2, f"{hits.get(rt['putpanel'], 0)} byte(s)")
     mb, stage = d.get("mbox", b""), d.get("stage", b"")
     check("ui: the stage reads back equal to ABCDEFGHIJKLMNO.RMX", stage == stock,
@@ -366,6 +370,11 @@ def main():
               and hits.get(chain["osw_chain"]) == 2 and "HANDOFF" in out,
               f"status {status(mb)!r}, magic {magic(mb):#x}, loader {hits.get(loader, 0)}, "
               f"chain {hits.get(chain['osw_chain'], 0)}")
+        # The hang watchdog: armed by the body for a target that carries the
+        # mark, then disarmed by that target's boot post (osw.inc).
+        cw = [int(v, 16) for v in re.findall(r"^cwcr\s+: 0xfc040016 <- (0x[0-9a-f]+|0)\b", out, re.M)]
+        check("self: the body arms the hang watchdog for a target that carries the mark",
+              cw == [C["CWCR_ARM"]], " ".join(hex(v) for v in cw))
     after.append(check_self)
 
     # ---- the refusals: each boots the home image -------------------------
@@ -448,14 +457,14 @@ def main():
     autoscript.write_text(f"0 wait {MBOX + C['MB_RESET']:#x} 52435220 eq 4000\n4000 quit\n")
     aw = [rt["osw_load"], rt["osw_reset"], rt["osw_bootproject"], rt["osw_bootfiles"], HANDLER, 0x40022cd4]
 
-    def auto(tag, preload=(), cardname="autocard.img", after_boot=None):
+    def auto(tag, preload=(), cardname="autocard.img", after_boot=None, extra=()):
         def run():
             if after_boot:
                 after_boot.result()     # remembered reads the battery RAM `escape` dumped
             return boot(tag, [(0x3ffc, norver), *preload], aw,
                         {"mbox": (MBOX, 88), "stage": (IMG, len(stock)), "cs1": (0x10000000, 0x100000)},
                         extra=["--card", str(work / cardname), "--boot-load", "--set", "/OSW", "--project", "P",
-                               "--mkii", "--load-ms", "2000", "--live-script", str(autoscript)],
+                               "--mkii", "--load-ms", "2000", "--live-script", str(autoscript), *extra],
                         max_instr=4_000_000_000)
         return pool.submit(run)
 
@@ -465,6 +474,12 @@ def main():
     already = work / "already.bin"
     already.write_bytes(b"\0" * C["MB_STATUS"] + struct.pack(">I", C["ST_BOOT"]))
     f_already = auto("already", [(MBOX, already)])
+    # The hang watchdog reset the unit (RSR WDRCORE) while the staged image
+    # booted: the gate records HUNG and the saved choice is not tried again.
+    f_hung = auto("hung", [(MBOX, already)], extra=["--rsr", "0x02"])
+    # Switched off while the staged image booted: the next power-on finds
+    # the chainloader's BOOT and records HUNG, not a handover.
+    f_cold = auto("cold", [(MBOX, already)], extra=["--rsr", "0x08"])
     # Missing target: hold no engine job forever and do not erase the choice.
     (btree / "BRAIN" / "REMIXES" / "ABCDEFGHIJKLMNO.RMX").unlink()
     (work / "missing.img").write_bytes(emu_card.build_image(str(btree), size_mb=64))
@@ -485,7 +500,7 @@ def main():
         out, hits, d = f_escape.result()
         check("escape: STARTUP MENU > EXIT skips the saved remix and loads the project in FLASHED",
               not hits.get(rt["osw_load"]) and hits.get(HANDLER, 0) >= 1
-              and struct.unpack_from(">I", d["mbox"], C["MB_ESCAPE"])[0] == 0x10)
+              and d["mbox"][C["MB_ESCAPE"] + 3] == 0x10)
         out, hits, d = f_remembered.result()
         check("remembered: the card remembered in battery RAM restores the selection through LOADING FILES",
               hits.get(rt["osw_bootfiles"], 0) >= 1 and hits.get(rt["osw_reset"], 0) == 1
@@ -493,6 +508,17 @@ def main():
         out, hits, d = f_already.result()
         check("already: the selected image's boot never recursively switches again",
               not hits.get(rt["osw_load"]) and hits.get(HANDLER, 0) >= 1 and status(d["mbox"]) == ST["ST_RUN"])
+        cw = [int(v, 16) for v in re.findall(r"^cwcr\s+: 0xfc040016 <- (0x[0-9a-f]+|0)\b", out, re.M)]
+        check("already: the staged image's boot post disarms the hang watchdog before the project loads",
+              bool(cw) and set(cw) == {0}, " ".join(hex(v) for v in cw))
+        out, hits, d = f_hung.result()
+        check("hung: after a watchdog reset the gate records HUNG, keeps the flashed image and loads its project",
+              not hits.get(rt["osw_load"]) and hits.get(HANDLER, 0) >= 1 and status(d["mbox"]) == ST["ST_HUNG"],
+              f"status {status(d['mbox'])!r}")
+        out, hits, d = f_cold.result()
+        check("cold: a power-on that finds BOOT records HUNG, keeps the flashed image and loads its project",
+              not hits.get(rt["osw_load"]) and hits.get(HANDLER, 0) >= 1 and status(d["mbox"]) == ST["ST_HUNG"],
+              f"status {status(d['mbox'])!r}")
         out, hits, d = f_missing.result()
         check("missing: an unavailable target falls back to FLASHED and releases the project load",
               hits.get(rt["osw_load"], 0) == 1 and not hits.get(rt["osw_reset"]) and hits.get(HANDLER, 0) >= 1)
@@ -534,8 +560,24 @@ def main():
         return oks, arrivals
 
     f_dsp = {pc: pool.submit(interactive, pc) for pc in ("0:0x30000", "1:0x38000")}
+
+    # ---- quiesce: no reset while the DSP's frames have stopped -------------
+    # osw_quiesce masks the interrupts only once a frame has arrived; with the
+    # frames stopped (a stalled DSP, which takes no park and hangs the next
+    # image's upload) it returns Z set and osw_reset refuses the switch.
+    def quiesce():
+        q = f"call {rt['osw_quiesce']:#x}"
+        r = subprocess.run([str(EMU), "--image", str(home), "--preload", f"0x3ffc={norver}", "--interactive"],
+                           input="\n".join(["frame on", "run 300", q, "frame off", "run 20", q, "quit"]) + "\n",
+                           capture_output=True, text=True, cwd=ROOT)
+        (work / "quiesce.log").write_text(r.stdout + r.stderr)
+        return [l for l in r.stdout.splitlines() if l.startswith(("ok d0=", "err"))]
+    f_quiesce = pool.submit(quiesce)
     for run in after:
         run()
+    qs = f_quiesce.result()
+    check("quiesce: with frames arriving osw_quiesce masks and returns ready; with them stopped it refuses",
+          qs == ["ok d0=0x1", "ok d0=0"], "; ".join(qs))
     res = {pc: f.result() for pc, f in f_dsp.items()}
     oks = res["0:0x30000"][0]
     # osw_park's d0: bits 1..0 the cores that took the command, 3..2 / 5..4

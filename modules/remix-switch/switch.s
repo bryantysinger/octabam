@@ -29,11 +29,14 @@
 | power-on. The panel controller is not reset with the ColdFire, and the
 | bootstrap's first exchange (0x128: send `60 00`, then block with no
 | timeout until the panel reports key rows 0x25..0x27) never completes.
-| So on an MKII the panel is first sent `60 02`, the command the OS's own
+| So the panel is first sent `60 02`, the command the OS's own MKII
 | loader handshake (0x4001f4dc) opens with at every boot, which puts it in
 | its start-up state; the bootstrap's `60 00` then finds it as a power-on
-| does (INFERRED from the bootstrap and the OS's handshake; build 3 tests
-| it). An MKI's panel gets no handshake from the OS and is left alone.
+| does. (INFERRED: that build-1 hang was later found to be the DSP, so
+| whether `60 02` is needed is not measured.) Sent on both models, so an
+| MKI takes the path the MKII hardware runs: the bootstrap is one for both
+| and opens every power-on with `60 00`, so an MKI's panel probably takes
+| the same pair; an unknown command would leave it as sending nothing does.
 
         .include "remix.inc"
 
@@ -61,15 +64,21 @@
         .set    RCR,       0xfc0a0000
         .set    UART1_USR, 0xfc064004   | the panel link: bit 3 = TXEMP (the bootstrap's putc, 0x20)
         .set    UART1_UTB, 0xfc06400c
-        .set    MKII_FLAG, 0x46c8d18c   | 1 on an MKII (docs/firmware/PANEL.md 4c)
         .set    HI08_CVR,  0x20000004   | the host command register: bit 7 HC, bits 6..0 the vector / 2
         .set    HI08_ISR,  0x20000008   | the host-side status: bit 0 RXDF (the upload's own poll)
         .set    HI08_RXL,  0x2000001c   | RXM:RXL; reading it takes the word (0x40001ce0)
         .set    DSP_SELECT, 0xfc0a400c  | which core's host port the window shows (0, 1): the upload's own
+        .set    PING,      0x800000e0   | the frame's half index, written by the frame interrupt (0x4000ab02) from the DSP's word
+        .set    CHAIN_STEP, 0x46104d3e  | the transfer chain's step: the frame interrupt clears it (0x4000ac32), step 6 leaves 7
+        .set    CHAIN_DONE, 7
+        .set    DTCN3,     0xfc07c00c   | DMA timer 3's count, 132 MHz (stock's boot logo times on it)
+        .set    T_ALIVE,   2640000      | 20 ms: about 55 frames
+        .set    T_FRAME,   52800        | 400 us: a frame (362.8 us) and some
+        .set    T_LAST,    5280         | 40 us: step 6's transfer lands
         .set    PARK_HC,   0x008f       | HC | $0f: vector P:$1e, dsp_park.asm's osw_dsp
                                         | (was $12/P:$24 until the park moved
                                         | into the dead vector run, 29 Sep 2026)
-        .set    NMAX, 32                | .RMX files listed
+        .set    NMAX, 96                | .RMX files listed (brain_rmx_rows: NMAX + 4 rows, modules/brain/manifest.py)
         .set    NLEN, 24                | bytes kept of each name
 
         .text
@@ -114,8 +123,16 @@ str_bver:
         .asciz  "LAST SWITCH: BOOTSTRAP"
 str_size:
         .asciz  "LAST SWITCH: TOO BIG"
+str_hung:
+        .asciz  "LAST SWITCH: HUNG"
 str_bootver:
         .asciz  "OTHER BOOTSTRAP VERSION"
+str_dsp:
+        .asciz  "DSP STOPPED: REBOOT"
+str_lastdsp:
+        .asciz  "LAST SWITCH: DSP STOP"
+str_lastread:
+        .asciz  "LAST SWITCH: CARD READ"
         .align  2
 
 | ---- the list, rebuilt each time MAIN MENU opens -----------------------------
@@ -208,7 +225,7 @@ osw_scan:
         lea     (12,%sp),%sp
         rts
 
-| sortnames: names[0..count) in ascending byte order (count <= 32: a
+| sortnames: names[0..count) in ascending byte order (count <= NMAX: a
 | bubble sort, NLEN-byte swaps through `tmp`)
 sortnames:
         lea     (-20,%sp),%sp
@@ -306,14 +323,22 @@ buildrows:
         move.l  #osw_pickhome,%d0
         move.l  %d0,(-16,%a2)           | FLASHED's name is selectable
         addq.l  #2,%d2
-        | a failed last switch: its reason
-7:      lea     (OSW_MBOX).l,%a1
+        | a failed last switch: its reason. A refusal on this boot first (no
+        | reset: the mailbox's status is the boot's), then the gate's.
+7:      move.l  last_fail,%d0
+        beq.s   3f
+        move.l  %d0,%a0
+        bra.s   1f
+3:      lea     (OSW_MBOX).l,%a1
         move.l  (MB_STATUS,%a1),%d0
         lea     str_hash,%a0
         cmpi.l  #ST_HASH,%d0
         beq.s   1f
         lea     str_bver,%a0
         cmpi.l  #ST_BVER,%d0
+        beq.s   1f
+        lea     str_hung,%a0
+        cmpi.l  #ST_HUNG,%d0
         beq.s   1f
         lea     str_size,%a0
         cmpi.l  #ST_SIZE,%d0
@@ -565,6 +590,27 @@ b_hash1:
         bne.w   b_hash
         move.l  #ST_BOOT,%d0
         move.l  %d0,(MB_STATUS,%a1)
+        | The hang watchdog, armed only for an image whose gate carries
+        | OSW_WDMARK (its boot post disarms it): its 0x40000412 is the
+        | detour's `jmp abs.l`, and the long before the target is the mark.
+        lea     (OSW_IMG+0x12).l,%a0
+        mvz.w   (%a0),%d0
+        cmpi.l  #0x4ef9,%d0
+        bne.s   b_nowd
+        move.l  (2,%a0),%d0             | the gate's address
+        subi.l  #OS_ENTRY+4,%d0         | the mark's offset in the image
+        bcs.s   b_nowd
+        move.l  %d0,%d1
+        addq.l  #4,%d1
+        cmp.l   %d2,%d1
+        bhi.s   b_nowd
+        lea     (OSW_IMG).l,%a0
+        move.l  (%a0,%d0.l),%d0
+        cmpi.l  #OSW_WDMARK,%d0
+        bne.s   b_nowd
+        move.l  #CWCR_ARM,%d0
+        move.w  %d0,(CWCR).l
+b_nowd:
         | the stub, out of the way of the copy
         lea     b_stub(%pc),%a0
         lea     (OSW_STUB).l,%a2
@@ -642,7 +688,8 @@ osw_load:
         addq.l  #8,%sp
         bra.s   1b
         | "/BRAIN/REMIXES/" + name
-2:      tst.l   idx
+2:      clr.l   tries
+        tst.l   idx
         bpl.s   load_file
         pea     str_empty
         jsr     brain_remix_save
@@ -698,8 +745,14 @@ load_file:
         jsr     (%a0)
         lea     (12,%sp),%sp
         sub.l   %d2,%d3
-        moveq   #9,%d0
-        lsl.l   %d0,%d2
+        moveq   #9,%d1
+        lsl.l   %d1,%d2
+        | the card's read returns the bytes it read: whole sectors, 0 past
+        | the file's end, negative on an error (0x40018e40). The hash below
+        | is taken over the stage, so a short read would boot whatever the
+        | stage held before; refuse it here.
+        cmp.l   %d2,%d0
+        bne.w   ioerr_close
         add.l   %d2,%a3
         bra.s   3b
 4:      move.l  %d5,-(%sp)
@@ -715,6 +768,24 @@ load_file:
         mvz.w   (NOR_BOOTVER).w,%d1
         cmp.l   %d1,%d0
         bne.w   bootver
+        | The hash below is taken over the stage, so it vouches for whatever
+        | the card returned. Read the file again and compare: a read that
+        | differs is read again whole, twice, then refused, never booted.
+        move.l  %d4,-(%sp)
+        bsr.w   verify_read
+        addq.l  #4,%sp
+        beq.s   9f
+        move.l  tries,%d0
+        addq.l  #1,%d0
+        move.l  %d0,tries
+        moveq   #3,%d1
+        cmp.l   %d1,%d0
+        bcs.w   load_file
+        lea     str_lastread,%a0
+        move.l  %a0,last_fail
+        bra.w   ioerr
+9:      move.l  tries,%d0               | re-reads this switch needed, for reading on the unit
+        move.b  %d0,(OSW_MBOX+MB_ESCAPE+1).l
         tst.l   boot_pending
         bne.s   load_hash
         bsr.w   curname
@@ -782,10 +853,18 @@ load_hash:
         move.l  %d0,(MB_MAGIC,%a1)
         .global osw_reset
 osw_reset:
-        | interrupts off, the panel's queue drained (OS UPGRADE's own
-        | first two steps, 0x4007fe6c..0x4007fe78)
-        move.w  #0x2700,%sr
-        jsr     (UART1_FLUSH).l
+        | interrupts off between two frames, or no switch at all when the
+        | DSP has stopped (osw_quiesce)
+        bsr.w   osw_quiesce
+        bne.s   1f
+        clr.l   (OSW_MBOX+MB_MAGIC).l   | nothing staged: the next boot is a plain one
+        lea     str_lastdsp,%a0         | BRAIN > REMIXES says so until a reboot (the popup is brief)
+        move.l  %a0,last_fail
+        pea     str_dsp
+        bra.w   msg
+        | the panel's queue drained (OS UPGRADE's own second step,
+        | 0x4007fe78; its first, the mask, is osw_quiesce's)
+1:      jsr     (UART1_FLUSH).l
         | both DSP cores into their parked loaders: the soft reset below
         | does not reset the DSP, and the next OS's upload needs a ROM
         bsr.w   osw_park
@@ -809,27 +888,125 @@ osw_reset:
         bne.s   3b
 4:
         .endif
-        | MKII: the panel back to its start-up state, `60 02`, so the
+        | Both models: the panel back to its start-up state, `60 02`, so the
         | bootstrap's `60 00` after the reset gets its key report
-        tst.l   (MKII_FLAG).l
-        beq.s   9f
         moveq   #0x60,%d1
         bsr.w   putpanel
         moveq   #0x02,%d1
         bsr.w   putpanel
         bsr.w   txempty
+        | The USB controller back to its reset state, so the new image's start-up
+        | finds it as a power-on does: run bit off, then RST, which clears itself.
+        | Without it about one switch in six ended with the new image running
+        | and no USB device on the host (FAILURE_MODES.md, 27 Nov 2026).
+        move.l  (0xfc0b0140).l,%d0      | USBCMD
+        bclr    #0,%d0
+        move.l  %d0,(0xfc0b0140).l
+        move.l  (0xfc0b0140).l,%d0
+        bset    #1,%d0
+        move.l  %d0,(0xfc0b0140).l
+        move.l  #0x10000,%d1            | bound: RST clears in a few cycles
+5:      move.l  (0xfc0b0140).l,%d0
+        btst    #1,%d0
+        beq.s   6f
+        subq.l  #1,%d1
+        bne.s   5b
+6:
         move.l  #0x00400000,%d0         | ~20 ms for the panel to act on it (cycle count INFERRED)
 7:      subq.l  #1,%d0
         bne.s   7b
-9:
         .global osw_softreset
 osw_softreset:
         lea     (OSW_MBOX).l,%a1
         move.l  #RS_RCR,%d0
         move.l  %d0,(MB_RESET,%a1)
+        .if     RSTOUT
+        | OSW_RSTOUT=1 (a test build): a soft reset drives RSTOUT for only
+        | about 512 bus clocks (MCF54455 RM 13.4.1.5), about 4 us, and the
+        | DSP and the other chips on the board are not reset by it. Hold
+        | RSTOUT first (RCR FRCRSTOUT), as u-boot's MCF5445x reset does, then
+        | request the reset with it still held. Nothing here touches FlexBus
+        | while it is held: interrupts are masked and the loop runs from SDRAM.
+        move.l  #RS_RSTO,%d0
+        move.l  %d0,(MB_RESET,%a1)
+        move.b  #0x40,%d0
+        move.b  %d0,(RCR).l
+        move.l  #0x00400000,%d0         | ~20 ms (the panel wait's count above, INFERRED)
+9:      subq.l  #1,%d0
+        bne.s   9b
+        move.b  #0xc0,%d0
+        .else
         move.b  #0x80,%d0
+        .endif
         move.b  %d0,(RCR).l
 8:      bra.s   8b
+
+| osw_quiesce: mask the interrupts at a point where the DSP's frame is
+| whole. The frame interrupt (0x4000aad0) starts a chain of DMA transfers,
+| one step per completion interrupt (0x40004840, level 6), that sends the
+| DSP its next frame; masked in the middle of it, a core waits for a block
+| that never comes, and a core in that wait may not take the park's host
+| command (the stalls in docs/contributing/FAILURE_MODES.md end with core B
+| taking none). With a core unparked the next image's upload is abandoned
+| and the unit stops on the boot screen.
+|  1. A frame must arrive: the ping word changes within T_ALIVE. If none
+|     does, the DSP has stopped, the park cannot be taken, and a reset
+|     would hang: Z set, interrupts as they were. A power-cycle resets
+|     the DSP, and the saved choice boots then.
+|  2. Mask, and keep the mask only when the chain's step is CHAIN_DONE
+|     (the frame interrupt clears it first, so a frame has run since 1);
+|     otherwise unmask and look again, for at most T_FRAME. Past that
+|     the mask stays, as before this check.
+|  3. T_LAST for step 6's transfer, which no interrupt follows, to land.
+| Every loop is also bounded by a count, should the timer not run.
+| Z clear: masked, at level 7.
+        .global osw_quiesce
+osw_quiesce:
+        lea     (-16,%sp),%sp
+        movem.l %d2-%d5,(%sp)
+        move.l  (PING).l,%d2
+        move.l  (DTCN3).l,%d3
+        move.l  #0x01000000,%d4
+1:      move.l  (PING).l,%d0
+        cmp.l   %d2,%d0
+        bne.s   2f
+        move.l  (DTCN3).l,%d0
+        sub.l   %d3,%d0
+        cmpi.l  #T_ALIVE,%d0
+        bcc.s   8f
+        subq.l  #1,%d4
+        bne.s   1b
+8:      moveq   #0,%d0                  | Z set: no frame
+        bra.s   9f
+2:      move.l  (DTCN3).l,%d3
+        move.l  #0x00100000,%d4
+        move.w  %sr,%d5
+3:      move.w  #0x2700,%sr
+        move.l  (CHAIN_STEP).l,%d0
+        moveq   #CHAIN_DONE,%d1
+        cmp.l   %d0,%d1
+        beq.s   4f
+        move.w  %d5,%sr
+        move.l  (DTCN3).l,%d0
+        sub.l   %d3,%d0
+        cmpi.l  #T_FRAME,%d0
+        bcc.s   5f
+        subq.l  #1,%d4
+        bne.s   3b
+5:      move.w  #0x2700,%sr
+4:      move.l  (DTCN3).l,%d3
+        move.l  #0x00010000,%d4
+6:      move.l  (DTCN3).l,%d0
+        sub.l   %d3,%d0
+        cmpi.l  #T_LAST,%d0
+        bcc.s   7f
+        subq.l  #1,%d4
+        bne.s   6b
+7:      moveq   #1,%d0                  | Z clear: masked
+9:      movem.l (%sp),%d2-%d5
+        lea     (16,%sp),%sp
+        tst.l   %d0
+        rts
 
 | osw_park: send both DSP cores host command $12 (dsp_park.asm) with the
 | ColdFire's interrupts masked, and drain each one's host-side receive
@@ -957,6 +1134,11 @@ bootver:
 saveerr:
         pea     str_saveerr
         bra.s   msg
+ioerr_close:
+        move.l  %d5,-(%sp)
+        move.l  (FS_CLOSE).l,%a0
+        jsr     (%a0)
+        addq.l  #4,%sp
 ioerr:
         pea     (STR_IOERR).l
 msg:    move.l  (%sp)+,%a0
@@ -993,6 +1175,10 @@ boot_files_stock:
         jmp     (0x400228dc).l
 
 boot_try:
+        | The hang watchdog the chainloader armed for this boot (osw.inc):
+        | this image reached its boot post. Disabled already on any other boot.
+        moveq   #0,%d0
+        move.w  %d0,(CWCR).l
         tst.l   boot_done
         bne.w   boot_return
         moveq   #1,%d0
@@ -1002,7 +1188,8 @@ boot_try:
         move.l  (OSW_MBOX+MB_STATUS).l,%d0
         cmpi.l  #ST_NONE,%d0
         bne.w   boot_return
-        move.l  (OSW_MBOX+MB_ESCAPE).l,%d0
+        moveq   #0,%d0
+        move.b  (OSW_MBOX+MB_ESCAPE+3).l,%d0  | the key byte (byte 2 is RSR)
         cmpi.l  #0x10,%d0
         beq.w   boot_return
         tst.l   (FS_OPEN).l
@@ -1046,6 +1233,65 @@ boot_release:
         subq.l  #1,boot_files
         bsr.w   boot_files_stock
         bra.s   1b
+
+| verify_read(len): read the file at `path` again, VSECT sectors at a time
+| into a scratch page below the stage, and compare each with the stage as
+| the first read left it (whole sectors, as that read wrote them). Z set
+| (d0 = 0): the card returned the same bytes; else d0 nonzero.
+        .set    VSCRATCH, 0x49200c00    | the stage page above the chainloader's body (OSW_BODYMAX: 2 KB from OSW_BODY), below OSW_IMG
+        .set    VSECT,    2
+verify_read:
+        lea     (-28,%sp),%sp
+        movem.l %d2-%d6/%a2-%a3,(%sp)
+        move.l  (32,%sp),%d4
+        addi.l  #511,%d4
+        moveq   #9,%d0
+        lsr.l   %d0,%d4                 | sectors left
+        pea     (STR_R).l
+        pea     path
+        move.l  (FS_OPEN).l,%a0
+        jsr     (%a0)
+        addq.l  #8,%sp
+        move.l  %d0,%d5                 | fd
+        bmi.s   9f                      | d0 negative: not the same
+        lea     (OSW_IMG).l,%a3
+        moveq   #0,%d6
+1:      tst.l   %d4
+        beq.s   7f
+        moveq   #VSECT,%d2
+        cmp.l   %d4,%d2
+        bls.s   2f
+        move.l  %d4,%d2
+2:      move.l  %d2,-(%sp)
+        pea     (VSCRATCH).l
+        move.l  %d5,-(%sp)
+        move.l  (FS_READ).l,%a0
+        jsr     (%a0)
+        lea     (12,%sp),%sp
+        sub.l   %d2,%d4
+        moveq   #9,%d1
+        lsl.l   %d1,%d2                 | bytes asked for
+        cmp.l   %d2,%d0
+        bne.s   6f
+        lsr.l   #2,%d2                  | longs
+        lea     (VSCRATCH).l,%a2
+3:      move.l  (%a2)+,%d0
+        move.l  (%a3)+,%d1
+        cmp.l   %d1,%d0
+        bne.s   6f
+        subq.l  #1,%d2
+        bne.s   3b
+        bra.s   1b
+6:      moveq   #1,%d6
+7:      move.l  %d5,-(%sp)
+        move.l  (FS_CLOSE).l,%a0
+        jsr     (%a0)
+        addq.l  #4,%sp
+        move.l  %d6,%d0
+9:      movem.l (%sp),%d2-%d6/%a2-%a3
+        lea     (28,%sp),%sp
+        tst.l   %d0
+        rts
 
 | ---- strings -----------------------------------------------------------------
 | strcat(dst, src): append, bounded to 30 bytes in all (the dialog's line).
@@ -1096,6 +1342,8 @@ rec_load:
 osw_count:
 count:  .long   0
 boot_done: .long 0
+tries:  .long   0                   | reads of the file this switch (verify_read)
+last_fail: .long 0                  | a refusal on this boot: its BRAIN > REMIXES line
 boot_pending: .long 0
 boot_project: .long 0
 boot_files: .long 0

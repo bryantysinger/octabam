@@ -23,7 +23,9 @@ whose code has been removed is deleted.
   buffer on a track with no loop yet, and says REC: FREE LOOP ONLY. Under
   the port, `REC_POST(T1, 0x9010)` after the load records for the whole run
   without the guard and is stopped within a tick, R1 empty, with it.
-  `verify_free_loop stray` covers a stock T1 + REC AB on a looping T1.
+  `verify_free_loop stray` covers a start written to a looping T1's recorder
+  mailbox. The panel's REC keys are not strays: on a FREE or GRID track they
+  are the track's REC.
 - **Open:** the source of the staged start. It would also hit a track
   FREE LOOP does not run (ROLE OFF), which the guard leaves alone; a probe
   of `0x800018be` / `0x800018de` at boot on the unit is the next step.
@@ -244,6 +246,12 @@ sequencer and not the tempo", "A ten-character page-2 label faults the unit", "E
 - **Symptom:** After the switch's reset the logo stays; builds 11-12 got to the UI and hung on play.
 - **Cause:** the soft reset restarts the ColdFire, not the DSP. (1) The next OS's upload assumes the cores in their boot ROM; they ran the old payload on. (2) Two stale words sat in core 0's host-side receive register. (3) The payload's start sets HPCR bit 7, in which the ColdFire read every record echo as `0x010101`; the record sender abandons the upload silently.
 - **Fix:** before the reset each core is sent a host command into a park (`modules/remix-switch/dsp_park.asm`, in stock's dead vectors): DMA and ESAI stopped, HPCR bit 7 cleared, a boot-ROM-style loader; the ColdFire drains each receive register. Build 14 on the unit: uploads complete, audio and play work.
+
+## REMIX SWITCH: a switch stops on the boot screen, or the next power-on refuses the saved choice with HASH
+
+- **Symptom:** after a switch to another image the unit stays on the boot screen and needs a power-cycle. Switches between different images stop far more often than a switch to the running image's own file. After the power-cycle the flashed image's automatic switch is refused, and the mailbox's STATUS reads `HASH`.
+- **Cause (probable, not confirmed):** a card read that returns wrong bytes without an error. The hash is taken over what was read, so a bad read is hashed and booted; the `HASH` refusal is the same file read badly on the next attempt. Neither the target's own boot with the previous image's DRAM left in place nor random DRAM hangs it under the port.
+- **Fix:** the switcher reads the file a second time and compares it with the stage, retrying up to three times and refusing with `LAST SWITCH: CARD READ`; the chainloader arms the core watchdog for a target that disarms it in its boot post, so a hung boot resets itself and BRAIN > REMIXES shows `LAST SWITCH: HUNG` (`modules/remix-switch/README.md`). After a hang, read the mailbox (`tools/hw/ot_card.py mailbox`) before anything else reboots the unit, then compare the stage with the file (`ot_card.py stage FILE`). **Check:** `verify_remix_switch` (`hung`, `self` arms, `already` disarms).
 
 ## STEM REC: RING FULL ends a 24-bit take on a busy project
 
@@ -675,7 +683,7 @@ Entries from here to the end of the file were recorded in other documents first;
   a stock fallback (`fb_init` unbound) as soon as a registry module was left
   out, so no image with one had reached a unit.
 
-## CX OSC in the image: the DSP frame loop stops when a host reads the USB audio, with a continuous clock and a program change before START
+## CX OSC in the image: the DSP frame loop stops when a host reads the USB audio, with a continuous clock and a program change before START 🟡 cause isolated, mechanism open; back in `octabam` after #1276, recipe not re-run
 
 - **Symptom:** `ot_matrix.py run` on `OCTABAMS1` (octabam at `5f8e779f` with MODULATION, SPECTRUM,
   CHARACTER, TRANSIENT, DISTORX and SIDECHAIN_COMPRESSOR demand-loaded, and the 14 extra ColdFire modules), `SFX_01`
@@ -707,8 +715,11 @@ Entries from here to the end of the file were recorded in other documents first;
   clean. TRANSIENT, DISTORX and SIDECHAIN_COMPRESSOR are not implicated.
 - **Not established:** the mechanism (CX OSC chains its machine row with OCTA303 on DRAM, `HOOKS machine_rows`); whether
   CX OSC alone stalls (`Q2` had both); why the host's audio capture, the continuous clock and a changed program are
-  all needed.
-- **Fix:** CX OSC is out of `octabam` ([the 0.1 scope](../../remixes/octabam/README.md)).
+  all needed. Cost was not shown to be the cause.
+- **Status:** CX OSC is back in `octabam`, `octabam-verbs` and `octabam-bus` after #1276 (mono renderer cost roughly
+  halved under MOD/CAR morph and PWM; PLACE=DRAM beside OCTA303). The 1 Nov recipe has not been re-run on a tip that
+  carries that renderer. Close this entry only after `dsp-watch` / the table above is clean on a shipping image; until
+  then treat the combination (host USB audio + continuous clock + program change before START) as unproven.
 
 ## Interface locked while the audio keeps playing; four or more OCTA-303 machines
 
@@ -736,9 +747,9 @@ Entries from here to the end of the file were recorded in other documents first;
   DSP's frame count.
 - **Common to every image:** about 340 ms of silence and a ColdFire spike to
   440-500 µs (136 % of the 362.8 µs frame) at every applied switch.
-- **Fix so far:** STEM REC, MIDI SCALES and RND NAME are out of the released
-  remixes, and SCOPE is only in Octabam; the demand loader's copy loop, repeat
-  and pump were reworked.
+- **Fix so far:** STEM REC and MIDI SCALES are out of the released remixes;
+  SCOPE is in Octabam; RND NAME is back in Octabam (soak on that composition
+  still open). The demand loader's copy loop, repeat and pump were reworked.
 - **Open:** whether the load, the USB MIDI receive path or a hook drops the
   program change; why a change landing during play is needed.
 
@@ -757,7 +768,9 @@ Entries from here to the end of the file were recorded in other documents first;
 - **Inferred:** at that lateness the transfer chain is still sending when the DSP starts its next frame (a core A log
   from a STALL PROBE build reported a 513th word in the 512-word block).
 - **Fix:** FRAME GUARD (`modules/frame-guard/README.md`), in `octabam`, `octabam-bus` and `octabam-verbs`: 32 first
-  STARTs and 192 program changes at 20 channels without a stall. **Gate:** `verify_frame_guard`.
+  STARTs and 192 program changes at 20 channels without a stall. Its second band (190 to 330 µs late) holds the
+  entry after an `octabam-verbs` START frame of 570 to 615 µs with OCTA-303 or CX OSC playing, which stalled 210 to
+  250 µs late. **Gate:** `verify_frame_guard`.
 - **Open:** on the test image with 60 µs added and 20 channels (frame interrupt 91 % of the ColdFire), 1 of 16 first
   STARTs stalled with the next entry 209 µs late, and 7 of 16 froze the whole unit 8.2 s after START at the pattern's
   wrap; not seen without the added delay. `octabam-bus` and `octabam-verbs` not run with the guard. The whole-unit
@@ -822,6 +835,56 @@ taken; the unit reset, showed the boot screen and did not return to USB in 150 s
   - from N1 it froze at least 3 times (15 Nov, 18 Nov, 20 Nov) and returned several times;
   - from a counting `octabam` unit it froze once (20 Nov, switching to `OCTABAM D3`), after a power-cycle and a healthy reading;
   The ring fingerprint and the boot screen's version string do not show a fall-back; `ot_card.py image` does.
+- **Cause (inferred from the source):** the switcher masked the ColdFire's interrupts at any point in the frame and
+  reset whether or not each core took the park (`MB_PARK` was recorded, never tested). A stalled DSP takes no park, and
+  a mask in the middle of the frame's transfer chain can leave a core waiting for a block; an unparked core abandons
+  the next image's upload.
+- **Fix:** `osw_quiesce` (`modules/remix-switch/README.md`, "Between frames, or not at all"): no frame in 20 ms refuses
+  the switch with `DSP STOPPED: REBOOT` and does not reset; otherwise the mask lands after the chain's last
+  step. The load refuses a short card read (`IO ERROR`). **Gate:** `verify_remix_switch` (quiesce). **Check (open on
+  hardware):** COMMAND 3 and BRAIN > REMIXES from a stalled DSP refuse; `MB_PARK` (`0x41200038`, PEEK) reads 3 after
+  every switch.
+
+- **27 Nov 2026, MKII, `octabam` at main `63d13072`: three different stops, and a fix for one (REMIX SWITCH resets the USB controller).**
+  Self-boots of the running image's own `.RMX` (COMMAND 3, idle unit, `ot_v06.py switch`; `out/hw/boot_ledger.tsv`; no host USB for 150 s):
+  - **No USB, unit running.** The screen normal and the keys responsive; a re-plug did not bring USB back, a power-cycle did (once two). REMOTE's card log shows
+    the new image's boot records (`RMT 0 18 3`, `20 3`, `2 254`) after the COMMAND 3 record, so the switch worked and the new image booted.
+  - **`SYNCING PROJECT` dialog, keys dead.** COMMAND 3 logged, no boot records from a new image. The dialog is stock's; `osw_load` then waits with no
+    time limit on the event `0x46c901b8` (the prio-2 task `0x40091d18`'s) to read 0. Seen once.
+  - **Boot screen.** COMMAND 3 logged, no boot records. Seen once.
+  Without the controller reset, 6 stops in 22 switches (3 no-USB, 1 `SYNCING PROJECT`, 2 not classified); with it, 3 in 170 (2 no-USB, 1 boot screen).
+  Did not change the rate: a 16 times longer delay after the panel's `60 02`, clearing only USBCMD.RS, a 2 s bound on the event wait.
+  With REMOTE watching USBCMD, PORTSC1 and OTGSC (not in main): a good boot reads PORTSC1 `4`, OTGSC flags `45` (BSVIS), USBCMD `1`, PORTSC1 `5` within the first frame; a no-USB boot
+  (without the OTGSC watch) read USBCMD never leaving 0. MB_PARK read 3 after every boot that returned. Not known: why a no-USB boot's RS stays clear, what the boot-screen
+  and `SYNCING PROJECT` stops wait on.
+
+- **Sighting with #1233 and #1272 in the image (26 Nov 2026, MKII, `OCTABAM T1`: `octabam` at main `256bcf4b`, flashed from the card).**
+  `ot_card.py boot "OCTABAM T1.RMX"` (the running image's own file) at 16:45: taken, no return in 150 s, unit gone from USB.
+  Power-cycle needed. `out/hw/boot_ledger.tsv` has 3 COMMAND 3 boots from this image:
+  - 16:36, self, prior state healthy: returned in 10 s;
+  - 16:41, from `V06-RIG T1` (no LOAD METER), prior state unknown: returned in 15 s, MB_PARK read 3 after the switch into `V06-RIG T1`;
+  - 16:45, self, prior state healthy (LOAD METER, DSP counting): no return.
+  Between 16:41 and 16:45: one `ot_matrix.py run` of 4 layouts (START, STOP, 4 program changes, LOAD METER reads, host MIDI clock) on a project loaded by DISK MODE at 16:37; no DISK MODE entry. Not known: the DSP's state at the command, the sequencer's state (STOP had been sent), whether `osw_quiesce` ran, MB_PARK after the failure.
+
+- **27 Nov 2026, same image: the stops are two failures, and neither is a boot stall.** Self-boots of the running image's own `.RMX`
+  (`ot_v06.py switch`, idle unit, no other traffic; `out/hw/boot_ledger.tsv`), COMMAND 3 taken and no USB for 150 s:
+  - `OCTABAM T1` (main `256bcf4b`): 9 boots, 2 stops (the 5th of a run of 5, and 16:45 the day before);
+  - `OCTABAM W16` (the `60 02` to reset delay 16 times longer, `OSW_PANEL_WAIT`): 6 boots, 1 stop;
+  - `OCTABAM UD1` (USBCMD.RS cleared before a 10 times longer delay, `OSW_USB_DETACH`): 1 boot, 1 stop;
+  - `OCTABAM SY2` (osw_load's wait on the event `0x46c901b8` limited to 2 s, `OSW_SYNC_LIMIT`): 2 boots, 1 stop.
+  Screen at each stop, from the unit's owner: UD1: `SYNCING PROJECT` dialog on screen, keys fully dead. W16 and SY2: the unit in its normal
+  state and responsive, USB gone. A power-cycle brought USB back (twice needed once). So one stop is a hang in or before the sync
+  (`osw_load`: `0x4006d4a8`, then stock's pre-flash sequence and a wait with no time limit on the event `0x46c901b8`, count word `!= 0`),
+  and the other leaves the unit running without USB. Not known: which image runs in the second kind, whether re-plugging the cable
+  brings USB back, what the sync call is waiting for, MB_PARK at a stop (it reads 3 after every boot that returned, 27 of 27).
+
+- **USB DISK MODE from the cable (`COMMAND 1`) does not mount the card after the unit has been idle (27 Nov 2026, MKII, `OCTABAM R1` and the `W4` images).**
+  The unit logs `COMMAND 1`, `BANKW`, then about 3 s later `NEWPROJ` and `BANK 0` with no `COMMAND 2`; the host sees only the `DPS-1` audio and
+  MIDI device, and the unit's remix list reads empty until a clean enter and leave. It keeps refusing (14 attempts over 8 minutes, then 20 more
+  minutes) and clears at once on a panel key press (3 of 3). After a key press it worked for about 216 s, then refused; a REMIX SWITCH at 156 s moved
+  the first refusal to 358 s. A switch entered 3 s after it returned missed 3 of 4; 15 s and 30 s hit 6 of 6. Not the screen saver (its counter and state read
+  awake), the attach watchdog (`wd_fired` 0), the sequencer or the audio capture. Not known: the cause, or whether the panel's USB DISK MODE is affected.
+  `ot_card.py` waits 15 s after a switch and retries for 8 minutes; `docs/contributing/HARDWARE_V06.md` has the measurements.
 
 |  |
 

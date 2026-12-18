@@ -55,7 +55,7 @@ FX2_SLOTS = 4           # per core: four tracks, one FX2 each
 FX1_SLOTS = 4
 
 
-def bank_worst(rows, mods, fx1=(), stock_fx1_keys=()):
+def bank_worst(rows, mods, fx1=(), stock_fx1_keys=(), *, frame_engine=False):
     """The worst per-core load the SELECTED remix can actually be asked for.
 
     Four FX2 slots on a core, and the modules that can occupy them are the
@@ -95,7 +95,7 @@ def bank_worst(rows, mods, fx1=(), stock_fx1_keys=()):
     if others:
         # A declared ceiling prices fewer copies; the unit does not enforce it.
         cap = others[0].get("max_per_core")
-        n = FX2_SLOTS - len(picks)
+        n = FX2_SLOTS if frame_engine else FX2_SLOTS - len(picks)
         picks += [others[0]["stem"]] * (min(n, cap) if cap else n)
     elif servers:
         # A remix of nothing but servers cannot fill the other slots with
@@ -106,9 +106,25 @@ def bank_worst(rows, mods, fx1=(), stock_fx1_keys=()):
     # inheriting the stock row when the remix leaves stock's FX1 list
     # alone: SPECTRUM on FILTER's id is on FX1 whether or not
     # anyone typed it, so it is priced x4 like anything else there.
+    # A module the remix LISTS on FX1 is priced there whatever it claims: the
+    # dispatch tables are shared by both menus (TRAPS.md, trap-fx2-id), so it
+    # runs wherever it is chosen. Only the inherited row is narrowed: an FX2
+    # insert on a stock id (VOID on COMB FILTER, and the like) is priced on FX1
+    # only when the module can run there -- an fx1_only claim, or an
+    # allocator-sized FX1 buffer.
+    def _fx1_capable(m):
+        c = m.get("claims")
+        if not c:
+            return False
+        if c.get("fx1_only"):
+            return True
+        bw = c.get("buffer_words")
+        return c.get("stock_instance_buffer") and bw is not None and bw <= 3072
+
     fx1_mods = [m for m in mods if m["stem"] in cyc
                 and (m["key"] in fx1
-                     or (not fx1 and m.get("replaces") in stock_fx1_keys))]
+                     or (not fx1 and m.get("replaces") in stock_fx1_keys
+                         and _fx1_capable(m)))]
     if fx1_mods:
         picks += [max(fx1_mods, key=lambda m: cyc[m["stem"]])["stem"]] \
             * FX1_SLOTS
@@ -165,6 +181,9 @@ def prep(name):
     if _m is not None:
         # the first payload's values: a module is priced once
         src = _m.dsp.source_for(sorted(_m.dsp.payloads)[0], src)
+    if name in ("delay_server", "reverb_server") and "AUX RETURNS" in registry.remix(os.environ.get("REMIX")).modules:
+        from remix.geom import aux_returns
+        src = aux_returns(src)
     if name == "delay_server":
         from remix import geom as _geom
         src = _geom.select(src, False)          # the shipping geometry
@@ -344,8 +363,9 @@ def _measure_loop(name, src, lines, i):
             bsr_lines[j] = (lbl, k0, k1)
     # ---- forward skips, opted into per module -----------------------------
     # A module may declare `; CYCLES_FORWARD_BRANCHES` in its header. Then a
-    # CONDITIONAL branch whose target label sits LATER in the same loop body
-    # is allowed, because such a branch can only SKIP code: the word span
+    # CONDITIONAL branch, or an unconditional `bra`, whose target label sits
+    # LATER in the same loop body is allowed, because such a branch can only
+    # SKIP code: the word span
     # already counts what it skips, so the figure stays a ceiling for that
     # path rather than becoming wrong. BusDelay (the REVERSE skips),
     # Character (its sample loop) and Euclid declare it.
@@ -356,12 +376,15 @@ def _measure_loop(name, src, lines, i):
     # went round. That is the shape this tool exists to refuse.
     fwd_ok = set()
     if "; CYCLES_FORWARD_BRANCHES" in src:
-        COND = re.compile(r"^\s*b(?:cc|cs|eq|ne|ge|lt|gt|le|mi|pl)\s+(\w+)", re.I)
+        FWD_BR = re.compile(
+            r"^\s*(?:b(?:cc|cs|eq|ne|ge|lt|gt|le|mi|pl)\s+(\w+)|bra\s+(\w+))",
+            re.I,
+        )
         for j in range(i + 1, end_line):
-            m = COND.match(lines[j])
+            m = FWD_BR.match(lines[j])
             if not m:
                 continue
-            tgt = m.group(1)
+            tgt = m.group(1) or m.group(2)
             at = next((k for k, l in enumerate(lines)
                        if l.strip().startswith(tgt + ":")), None)
             if at is not None and j < at <= end_line:
@@ -535,9 +558,15 @@ def main():
     import os
     from remix.schema import BusRole
     remix = registry.remix(os.environ.get("REMIX"))
+    global ADVISORY
+    ADVISORY = registry.is_test(remix.name) or registry.is_community(remix.name)
     mods = [dict(stem=pathlib.Path(m.dsp.asm).stem, key=m.key,
                  server=(m.dsp.bus_role is BusRole.SERVER),
                  fx1_only=(m.claims is not None and m.claims.fx1_only),
+                 claims=(None if m.claims is None else dict(
+                     fx1_only=m.claims.fx1_only,
+                     stock_instance_buffer=m.claims.stock_instance_buffer,
+                     buffer_words=m.claims.buffer_words)),
                  max_per_core=m.dsp.max_per_core,
                  replaces=(m.menu.replaces if m.menu is not None else None))
             for m in registry.selected(remix) if m.dsp is not None and m.menu is not None
@@ -559,7 +588,8 @@ def main():
             if not ok:
                 sys.exit("marker changed codegen -- the count is not trustworthy")
 
-    worst, picks = bank_worst(rows, mods, remix.fx1, _stock_fx1)
+    worst, picks = bank_worst(rows, mods, remix.fx1, _stock_fx1,
+                              frame_engine="AUX FRAME" in remix.modules)
     global OVER
     OVER = worst > USABLE
     legacy = ({m["name"]: m["cycles"] for m in rows}
@@ -681,9 +711,18 @@ def main():
 
 
 OVER = False        # set by main(): worst core above USABLE
+# A test or community remix is its author's selection: over the budget is
+# reported, not refused, so an expensive module can still merge (an image
+# that runs every copy of it at once may drop out; the author knows that).
+# The project's own remixes keep the hard limit.
+ADVISORY = False    # set by main()
 
 if __name__ == "__main__":
     main()
     # --json exits 0: its callers (acceptance.budget_result) judge the figures.
     if OVER and "--json" not in sys.argv[1:]:
-        sys.exit(f"cycle_count: worst core is over the {USABLE}-cycle usable budget")
+        if ADVISORY:
+            print(f"cycle_count: WARNING: worst core is over the {USABLE}-cycle usable "
+                  f"budget; not refused for a test or community remix")
+        else:
+            sys.exit(f"cycle_count: worst core is over the {USABLE}-cycle usable budget")

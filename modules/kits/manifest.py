@@ -16,8 +16,13 @@ H = bytes.fromhex
 
 def kits_inc(modules, remix):
     """MSCKIT: 1 with MIDI SCENES in the remix: a Kit record then carries the Part's
-    lock table and kits.work is version 2."""
-    return f"        .set    MSCKIT, {1 if 'MIDI SCENES' in modules else 0}\n"
+    lock table and kits.work is version 2. AXKIT: 1 with MIDI SCENES and AUX CONTROL:
+    the record also carries the Part's bus controls and locks (kits.work version 3). SCKIT: 1 with SCALES: a Kit record's
+    reserved bytes carry the Part scale (scales.s sc_kit_put / sc_kit_get)."""
+    msc = 'MIDI SCENES' in modules
+    return (f"        .set    MSCKIT, {1 if msc else 0}\n"
+            f"        .set    AXKIT, {1 if msc and 'AUX CONTROL' in modules else 0}\n"
+            f"        .set    SCKIT, {1 if 'SCALES' in modules else 0}\n")
 
 
 MODULE = Module(
@@ -25,6 +30,7 @@ MODULE = Module(
     key="KITS",
     kind=Kind.CF_PATCH,
     category=Category.PARTS, author="sambanks", author_url="https://github.com/sambanks",
+    coauthors=(("Em", "https://github.com/emuyia"),),
     evidence=(Evidence(Level.UNIT, unit="MKII", who="sambanks", date="2026-10-06",
         note="(image A6, 6 Oct 2026): importing Octakit-format kit files, ems-octakit #5, STOP/PTN+TRIG/PLAY with "
              "the Rytm, a rejected bank file, power cycles; `verify_kits` under the port"),),
@@ -57,6 +63,9 @@ MODULE = Module(
                "FUNC+STOP: with a KITS list open, paste onto it (again: undo)", pad_to=8),
         Detour(0x40060EB4, H("2f032f02262f000c"), "kits", "kits_lclear",
                "FUNC+PLAY: with a KITS list open, clear it (again: undo)", pad_to=8),
+        Detour(0x4006D784, H("4fefffe848d73c0c"), "kits", "kits_ldraw",
+               "the stock list's draw: LOAD KIT and SAVE KIT drawn below their title band, any other list stock's",
+               pad_to=8),
         Detour(0x40026EB0, H("202f0004223c00008ed8"), "kits", "kits_pcopy",
                "the pattern copy: the pattern's Kit goes with it", pad_to=10),
         Detour(0x40026EF0, H("202f000841ef0004"), "kits", "kits_psnap",
@@ -70,7 +79,10 @@ MODULE = Module(
                "FUNC+RIGHT with PTN held: the pattern and its Kit copied to the next empty ones",
                pad_to=8),
     ),
-    requires=("STORE",),
+    # BATCH_BUGFIXES' empty-pattern fix detours stock's content test (0x4009a464), which fright's search for
+    # the next empty pattern calls: stock's test reads a pattern holding only parameter locks as empty, and the
+    # copy would overwrite it (repeat98/modwerk#2052).
+    requires=("STORE", "BATCH_BUGFIXES"),
     # CS1 (battery SRAM), unused by stock beyond its whole-CS1 init
     # (docs/firmware/STEP_LOCKS.md section 6): RESID with a magic and a sum,
     # and ASSIGN, over a power-off.

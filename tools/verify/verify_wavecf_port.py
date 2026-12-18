@@ -56,7 +56,7 @@ def peaks(x, sr, n=4):
     return out
 
 
-def run(name, play, fixture_src, amp=None, setup=None, locks=None, mask=0x1111):
+def run(name, play, fixture_src, amp=None, setup=None, locks=None, mask=0x1111, script=None):
     d = OUT / name
     d.mkdir(parents=True, exist_ok=True)
     fixture = prepare(fixture_src, d / "project")
@@ -86,6 +86,13 @@ def run(name, play, fixture_src, amp=None, setup=None, locks=None, mask=0x1111):
     cmd = [emu, "--image", str(image), "--card", str(card), "--set", "OCTABAM", "--project", "RIG", "--load-ms", "20000",
            "--sequencer", "--internal-clock", "--bank", "0", "--frames", str(FRAMES), "--dsp", "--main-level", "64",
            "--audio-out", str(wav)]
+    if script:      # panel keys at emulated ms (--live-script runs the transport from the PLAY key, not --sequencer)
+        for flag in ("--sequencer", "--internal-clock"):
+            cmd.remove(flag)
+        i = cmd.index("--frames")
+        del cmd[i:i + 2]
+        (d / "keys.script").write_text("\n".join(script) + "\n")
+        cmd += ["--live-script", str(d / "keys.script")]
     with (d / "port.log").open("w") as log:
         log.write(" ".join(cmd) + "\n")
         log.flush()
@@ -95,6 +102,59 @@ def run(name, play, fixture_src, amp=None, setup=None, locks=None, mask=0x1111):
     files = sorted(d.glob("audio*.wav"))
     assert files, (name, "no audio written", log[-1500:])
     return files[0]
+
+
+PLAY, STOP = 0x28, 0x27
+STOP_SCRIPT = [f"1500 key {PLAY:#x} down", f"1540 key {PLAY:#x} up", f"5000 key {STOP:#x} down", f"5040 key {STOP:#x} up",
+               f"8000 key {PLAY:#x} down", f"8040 key {PLAY:#x} up", "12000 quit"]
+
+
+def windows(path):
+    """rms(a0, a1): the loudest channel's level a0..a1 s after its first sound."""
+    with wave.open(str(path)) as w:
+        sr, ch, n = w.getframerate(), w.getnchannels(), w.getnframes()
+        a = np.frombuffer(w.readframes(n), dtype=np.uint8).reshape(-1, ch, 3).astype(np.int32)
+    v = a[:, :, 0] | (a[:, :, 1] << 8) | (a[:, :, 2] << 16)
+    v = np.where(v & 0x800000, v - (1 << 24), v) / float(1 << 23)
+    x = v[:, int(np.argmax(np.sqrt((v ** 2).mean(axis=0))))]
+    t0 = int(np.nonzero(np.abs(x) > 1e-4)[0][0])
+    def rms(a0, a1):
+        seg = x[t0 + int(a0 * sr):t0 + int(a1 * sr)]
+        return float(np.sqrt(np.mean(seg ** 2))) if len(seg) else 0.0
+    return rms
+
+
+def stop_check(src):
+    """STOP ends a WAVE track's voices (the DSP is held at HOLD INF / REL INF, so only the engine can) and PLAY restarts it.
+    Windows of the loudest channel, from the first sound: sounding before STOP, silent 1-2 s after it, sounding after PLAY."""
+    rms = windows(run("stop", (52, 0, 2, 0, 0, 0), src, amp=(0, 127, 127), script=STOP_SCRIPT))
+    before, after_stop, after_play = rms(1.0, 3.0), rms(4.5, 5.5), rms(8.0, 9.0)
+    ok = before > 1e-2 and after_stop < 1e-4 and after_play > 1e-2
+    print(("PASS " if ok else "FAIL ") + f"stop: rms {before:.4f} playing, {after_stop:.5f} 1-2 s after STOP, {after_play:.4f} after PLAY again")
+    return 0 if ok else 1
+
+
+# A note played from trig 1 while the sequencer is stopped (FUNC + DOWN three times: a trig mode that plays the track,
+# HOLD INF / REL INF): the transport never changes, so only STOP STOP can end it, through stock's kill mask 0x8000184b
+# (stop-and-rewind sets all eight bits, a trig clears its own). A MIDI note on T1's channel plays nothing under the port.
+FUNC, DOWN, TRIG1 = 0x2D, 0x20, 0x00
+STOPSTOP_SCRIPT = ([f"1000 key {FUNC:#x} down"] + [f"{t} key {DOWN:#x} {e}" for t0 in (1200, 1500, 1800)
+                                                   for t, e in ((t0, "down"), (t0 + 60, "up"))]
+                   + [f"2300 key {FUNC:#x} up", f"2800 key {TRIG1:#x} down", f"2900 key {TRIG1:#x} up",
+                      f"4800 key {STOP:#x} down", f"4840 key {STOP:#x} up", f"4950 key {STOP:#x} down", f"4990 key {STOP:#x} up",
+                      f"7300 key {TRIG1:#x} down", f"7400 key {TRIG1:#x} up", "10300 quit"])
+
+
+def stopstop_check(src):
+    """STOP STOP ends a WAVE note played while stopped, and the next note sounds. From the first note: sounding 0.5-1.5 s,
+    silent 3-4 s (1 s after STOP STOP), sounding again 5.5-6.5 s (1 s after the second note)."""
+    path = run("stopstop", (52, 0, 2, 0, 0, 0), src, amp=(0, 127, 127), mask=0, script=STOPSTOP_SCRIPT)
+    rms = windows(path)
+    before, after_stop, again = rms(0.5, 1.5), rms(3.0, 4.0), rms(5.5, 6.5)
+    ok = before > 1e-2 and after_stop < 1e-4 and again > 1e-2
+    print(("PASS " if ok else "FAIL ") + f"stopstop: rms {before:.4f} sounding, {after_stop:.5f} 1 s after STOP STOP, "
+          f"{again:.4f} after the next note")
+    return 0 if ok else 1
 
 
 def main():
@@ -145,12 +205,29 @@ def main():
             print(("PASS " if ok2 else "FAIL ") + f"{name}: the tone ends between trigs (quietest 5 % of the envelope {lo:.5f}, "
                   f"loudest {hi:.4f})")
             fails += not ok2
+            # every trig's note ends before the next trig, not only some: a note after a silent stretch read HOLD as INF
+            # (the silent path wrote HOLD INF into the record before the START frame's last call read it) and held until
+            # the next trig, so every other note held while the 5 % test above still passed on the notes between
+            # (that note's trig and the next sounded as one onset). The capture holds three trigs: three onsets, each note
+            # gone before the next.
+            up = list(np.nonzero((env[1:] >= 0.5 * hi) & (env[:-1] < 0.5 * hi))[0] + 1)
+            if env[0] >= 0.5 * hi:
+                up.insert(0, 0)                 # the first note, from the capture's first sound
+            gaps = [float(env[a:b].min()) for a, b in zip(up, up[1:])]
+            ok5 = len(up) >= 3 and all(g < 0.05 * hi for g in gaps)
+            print(("PASS " if ok5 else "FAIL ") + f"{name}: {len(up)} notes (3 trigs), each gone before the next (quietest "
+                  f"between onsets {[round(g / hi, 3) for g in gaps]} of the loudest)")
+            fails += not ok5
             # and it comes back without a step: an AMP ATK of 0 stepped the tone 900x a clean sine's second difference
             d2 = np.abs(x[2:] - 2 * x[1:-1] + x[:-2])
             clean = float(np.max(np.abs(x))) * (2 * np.pi * 130.8 / sr) ** 2
             ok3 = d2.max() < 25 * clean       # a step was 680-900x; the linear attack's corner at full is up to ~13x at this level
             print(("PASS " if ok3 else "FAIL ") + f"{name}: no step when the AMP reopens (largest second difference {d2.max() / clean:.1f}x a clean sine's)")
             fails += not ok3
+    if not only or "stop" in only:
+        fails += stop_check(src)
+    if not only or "stopstop" in only:
+        fails += stopstop_check(src)
     return 1 if fails else 0
 
 

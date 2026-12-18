@@ -237,8 +237,9 @@ state things you might assume:
   is implemented: set `active=True`. The inverse holds too: a slot can draw
   a knob and publish nothing (`docs/firmware/PARAM_PAGES.md`).
 - **Both name fields are NUL-terminated.** `abbr` is 5 bytes = 4
-  characters; `fullname` is 13 bytes = 12, and the build tag is appended
-  after your string. A 5-character abbr drew correctly and threw a line-F
+  characters; `fullname` is 13 bytes = 12, and with `build_tag` the build
+  tag is appended after your string (unless the remix sets
+  `name_tag=False`). A 5-character abbr drew correctly and threw a line-F
   exception (faulting PC `0x48454C4C` = "HELL") the moment a parameter was
   LFO-modulated. The schema rejects both over-lengths and `build_bus.py`
   re-checks the string it writes, tag included.
@@ -410,7 +411,10 @@ instance). The build writes its list row and cursor position;
 `verify_menu` checks that its descriptor and id entry are byte-identical to
 stock. A stock effect a remix leaves out is left alone entirely: an old
 project that selects it still runs it, it just has no row.
-`remixes/test/mods/remix.py` lists all fourteen.
+`stock.EFFECTS` (`tools/remix/stock.py`) is all fourteen, in the
+choosers' order: a remix keeps them with `*stock.EFFECTS`, gives some up
+with `*stock.effects("SPATIALIZER")`, and lists stock's FX1 chooser with
+`stock.FX1` or `stock.fx1_effects(...)`.
 
 Two rules, both enforced:
 
@@ -630,6 +634,20 @@ DRAM unless the code has to run before the loader, or you are matching an
 author's ROM layout byte for byte. A unit's `.bss` (uninitialised; KITS's
 1.6 MB library, PLOCKS P2's 1.5 MB table) lands in the same reserve and
 must end below its ceiling.
+
+A unit's engine can be written in C. The module checks in the generated
+`.s` as its `Linked` source, and its `generate.py` declares a
+`c_unit.Unit` (`tools/build/c_unit.py`): the C sources, the hand-written
+`.s` files, the stock calls the unit may make, and a sample `remix.inc`.
+`python3 generate.py` writes the unit, `--check` fails when it is stale,
+and both refuse a call outside the unit, a `.bss` and a unit that does
+not assemble for the 5475. The module declares
+`Gate("tools/verify/verify_c_units.py", remix_arg=False)`, which runs every
+C module's `--check` once per run. `modules/chords` is the example. The C
+includes `tools/build/include/ot_stock.h`: the access macros (`U8`,
+`U16`, `U32`, `ADDR`, `FN`, `DATA`) and the stock addresses more than one
+C module uses, each under one name. Take an address from there; when a
+second module needs one of yours, move it there.
 
 `Linked.include=fn` gives a unit data that depends on the REMIX: the build
 calls `fn(modules)` (the remix's modules by key), writes the text it
@@ -1188,6 +1206,11 @@ the module's row and in the WORST ONE CORE line; `--json` carries it as
 `declared_max_per_core`. The unit does not enforce it: a user can still
 select the effect on every track of a core. The remix README states the
 ceiling and what a further instance costs.
+
+A module the remix lists on FX1 (`Remix.fx1`) is also priced at four FX1
+copies on top of its FX2 copies. Over the usable budget, `cycle_count.py`
+fails the project's own remixes and only warns for a test or community
+remix, so an expensive module can still merge.
 
 #### What is different about FX1
 

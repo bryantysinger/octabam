@@ -5,15 +5,28 @@ Each carries one module, or one combination, for that module's gates: `make chec
 | remix | contains |
 |---|---|
 | [`analog-bassdrum`](analog-bassdrum/README.md) | Analog BD source machine, switchable 808/909, stock AMP and FX. |
+| [`apply-scene`](apply-scene/README.md) | APPLY SCENE with BRAIN, KITS and SCENES P2 on the stock effects. |
+| [`arr-row-cap`](arr-row-cap/README.md) | stock effects with ARR ROW CAP: the arranger's append stops at 256 rows. |
 | [`ata-write-guard`](ata-write-guard/README.md) | Stock effects with the first PIO card write guarded through bookkeeping. |
+| [`atomizer`](atomizer/README.md) | AtoMizer resident in the stock reverbs' words, beside the other stock effects. |
+| [`audiomidiout`](audiomidiout/README.md) | smoke: AUDIOMIDIOUT alone, with STORE (audiomidi.work) |
+| [`audiomidiout-usb`](audiomidiout-usb/README.md) | AUDIOMIDIOUT with USB and USB MIDI TRACKS: the shared retrig operand chains both |
+| [`aux-control`](aux-control/README.md) | Edit independent delay and reverb returns per Part in TEMPO. |
+| [`aux-frame`](aux-frame/README.md) | One delay and one reverb per frame with independent controls and stereo mixer returns. |
+| [`aux-returns`](aux-returns/README.md) | Stereo delay and reverb returns at the mixer, with T1 and T5 as send sources. |
 | [`bar-led`](bar-led/README.md) | stock effects with BAR LED: the tempo LED flashes green on the pattern's 1 while playing. |
 | [`batch-bugfixes`](batch-bugfixes/README.md) | stock effects with BATCH_BUGFIXES: the MIDI Plays-Free trig, empty-pattern LED and Part-change carryover fixes. |
 | [`bbd`](bbd/README.md) | BBD beside the stock effects (all but SPRING REV and PLATE REV, whose words it takes). |
 | [`blackpyramids-303`](blackpyramids-303/README.md) | BLACKPYRAMIDS_303 (BLKPYRAMD, a TB-303 voice as a track machine) with the stock effects, SPRING REV given up. |
+| [`bp-varispeed`](bp-varispeed/README.md) | BLACKPYRAMIDS_303 beside VARISPEED: a VARI track through BLKPYRAMD and back keeps its VARI. |
+| [`browse-path-guard`](browse-path-guard/README.md) | stock effects with BROWSE PATH GUARD: the sample browser stops at its 260-byte path buffers. |
 | [`buffer-saver`](buffer-saver/README.md) | stock effects with SAVE PROJECT offering to save the recorder buffers' unsaved takes, each assigned to itself. |
 | [`bus`](bus/README.md) | The plain two-server image: BusVerb + BusDelay + send bus + tempo sync. |
 | [`bus-notempo`](bus-notempo/README.md) | bus with TEMPO SYNC's CAVE pinned OFF (diagnostic). |
 | [`bus-tempo-replay`](bus-tempo-replay/README.md) | bus with TEMPO SYNC's CAVE pinned REPLAY (diagnostic). |
+| [`cfm-cal`](cfm-cal/README.md) | LOAD METER + USB + CF CALIB with the stock effects except PHASER. |
+| [`cfm-calf`](cfm-calf/README.md) | LOAD METER + USB + CF CALIB FLEX, with REMIX SWITCH and REMOTE so the unit tools reach it, and the stock effects except PHASER. |
+| [`cfm-swf`](cfm-swf/README.md) | LOAD METER + USB + CF STOPWATCH, with REMIX SWITCH and REMOTE so the unit tools reach it, and the stock effects except PHASER. |
 | [`cfmeter`](cfmeter/README.md) | octatrick (less TUNER and the USB input) + CF METER on T8's FX2: ColdFire idle time and frame-interrupt duration, over USB. |
 | [`cfmeter-port`](cfmeter-port/README.md) | cfmeter without the idle loop: the port gate for the readout chain and the interrupt timing. |
 | [`cfmeter-post`](cfmeter-post/README.md) | octatrick (less TUNER and the USB input) + CF METER on T8's FX2, with USB TRACKS POST in place of TRACKS MAIN CUE: POST's ColdFire cost, over USB. |
@@ -23,8 +36,13 @@ Each carries one module, or one combination, for that module's gates: `make chec
 | [`chop-tempo`](chop-tempo/README.md) | stock effects with LAZY CHOP and LAZY CHOP TEMPO (BPM popup after YES). |
 | [`chords`](chords/README.md) | CHORDS FACTORY with SCALES, on the 14 stock effects: the chord atelier on SRC, a chord step played as written, the FUNC keyboard in the scale's colours. |
 | [`chords-alone`](chords-alone/README.md) | CHORDS FACTORY without SCALES, on the 14 stock effects: the atelier alone on SRC, chords played as written (no scale). |
+| [`clyps`](clyps/README.md) | stock effects with CLYPS: load any pattern's sequence for one track while the pattern plays. |
+| [`clyps-bp`](clyps-bp/README.md) | CLYPS beside BLACKPYRAMIDS_303 with the stock effects, SPRING REV given up: one BLKPYRAMD per DSP core on CLYPS' loads too. |
+| [`clyps-machines`](clyps-machines/README.md) | CLYPS beside OCTA303, WAVE CF and CX OSC with the stock effects: a load with its sound that would take a Part past two machines (MAX 2 MACHINES) or past CX OSC's limit (CX OSC: 6 MAX) is refused whole. |
 | [`copy-project`](copy-project/README.md) | stock effects with COPY PROJECT: duplicate a project on the card without loading it. |
 | [`cxosc`](cxosc/README.md) | CX OSC (machine list, no marker): PLAYBACK PTCH RATO INDX FINE FOLD MIX; SETUP CAR MOD DEC SYMM FDBK PWM; stock FX. |
+| [`delay-pingpong`](delay-pingpong/README.md) | DELAY with X as a cross-feed knob, alone. |
+| [`delay-rest`](delay-rest/README.md) | stock effects with DELAY REST: tracks whose stock DELAY is silent skip the delay's ring transfers. |
 | [`devilish`](devilish/README.md) | OCTA303 and dEVILish (the Devil Fish mods on FX1 or FX2 of an OCTA-303 track) beside the stock effects but PHASER. |
 | [`direct-jump-kyoti`](direct-jump-kyoti/README.md) | stock effects with DIRECT_JUMP_KYOTI: [PTN] + [YES] toggles an immediate, clock-locked pattern change. |
 | [`distorx`](distorx/README.md) | DISTORX on FX1 and FX2, beside the stock effects but CHORUS, PLATE REV and SPRING REV, whose words it takes. |
@@ -38,16 +56,23 @@ Each carries one module, or one combination, for that module's gates: `make chec
 | [`events-clients`](events-clients/README.md) | EVENTS with EUCLID in both FX slots, PLOCKS P2, USB MAIN/CUE and LOAD METER. |
 | [`events-empty`](events-empty/README.md) | EVENTS with no clients: no event hooks or dispatcher code. |
 | [`ext-probe`](ext-probe/README.md) | octabam's core and stock effects (EQUALIZER's id is the probe's) with EXTPROBE on FX1: the highest window word a reverb writes. |
+| [`fet76`](fet76/README.md) | FET76 (modelled on the UREI 1176LN FET limiter) on FX1 and FX2, beside the stock effects but CHORUS, SPATIALIZER, PLATE REV and SPRING REV. |
+| [`filler`](filler/README.md) | smoke: FILLER (and ONEHANDFILL, whose PAGE alone it lets choose tracks for) |
+| [`filler-amo`](filler-amo/README.md) | smoke: FILLER with AUDIOMIDIOUT and STORE: STORE's clients 12 and 13 in one image (their tables, both files refused and saved) |
 | [`frame-guard`](frame-guard/README.md) | Stock effects with a late frame interrupt held out of the DSP's stall window. |
+| [`frame-recovery`](frame-recovery/README.md) | FRAME GUARD with the repeated audio bank probe. |
 | [`free-loop`](free-loop/README.md) | stock effects with FREE LOOP: a loop pedal per track, the first free loop sets the tempo. |
+| [`granular`](granular/README.md) | The four-grain FLEX source engine and stock effects. |
+| [`granular-bus`](granular-bus/README.md) | Standard octabam-bus's utilities, delay/reverb hosts, SEND and FX1 effects, with GRANULAR replacing OCTA303 and CX OSC. |
+| [`granular-octabam`](granular-octabam/README.md) | Standard octabam's utilities, stock and demand-loaded effects, with GRANULAR replacing OCTA303, WAVE CF and CX OSC. |
 | [`hooks`](hooks/README.md) | REC THRESHOLD and FREE LOOP together (HOOKS bridges the status icons) with STORE and the stock effects. |
 | [`hooks-boot`](hooks-boot/README.md) | BOOT TRACE beside STORE and MIDI LOOPBACK: HOOKS runs both at the boot's post-loader call. |
 | [`hooks-chrom-303`](hooks-chrom-303/README.md) | OCTA303 (the OCTA-303 machine) beside SCALE QUANTIZER: HOOKS gives a 303 track's CHROMATIC keys to OCTA303 and every other track's to SCALE QUANTIZER. |
 | [`hooks-chrom-bp`](hooks-chrom-bp/README.md) | BLACKPYRAMIDS_303 beside SCALE QUANTIZER: HOOKS gives a BLACKPYRAMIDS track's CHROMATIC octave keys, key index and keyboard picture to it and every other track's to SCALE QUANTIZER; SPRING REV given up. |
+| [`hooks-clyps`](hooks-clyps/README.md) | CLYPS beside MORPH: HOOKS builds the [TRACK]-held key table (CLYPS' YES / NO, MORPH's UP / DOWN). |
 | [`hooks-core`](hooks-core/README.md) | CORE + MORPH, REC THRESHOLD, CF METER, CF METER IDLE and BOOT TRACE: HOOKS owns the sites they share with CORE. |
 | [`hooks-free-loop`](hooks-free-loop/README.md) | FREE LOOP beside REC_TRIG_MUTE and REC THRESHOLD: HOOKS chains the status icons (REC THRESHOLD, FREE LOOP) and the step handler's recorder-trig test (FREE LOOP, REC_TRIG_MUTE). |
-| [`hooks-machines`](hooks-machines/README.md) | ANALOG BD and OCTA303 in one image: HOOKS gives the track's machine list seven rows, ANALOG BD on row 5 and OCTA-303 on row 6, and the list scrolls. |
-| [`hooks-machines-all`](hooks-machines-all/README.md) | ANALOG BD, OCTA303 and CX OSC in one image: HOOKS gives the track's machine list eight rows, ANALOG BD on row 5, OCTA-303 on row 6 and CX OSC on row 7, and the list scrolls. |
+| [`hooks-machines-all`](hooks-machines-all/README.md) | OCTA303, WAVE CF and CX OSC in one image: HOOKS gives the track's machine list eight rows, OCTA-303 on row 5, WAVE on row 6 and CX OSC on row 7, and the list scrolls. |
 | [`hooks-machines-cx`](hooks-machines-cx/README.md) | OCTA303 and CX OSC in one image: HOOKS gives the track's machine list seven rows, OCTA-303 on row 5 and CX OSC on row 6, and the list scrolls. |
 | [`hooks-reload`](hooks-reload/README.md) | FREE LOOP beside RELOAD_FROM_PROJECT: HOOKS chains the UI task's tick 0x40056c28 (FREE LOOP, then RELOAD_FROM_PROJECT). |
 | [`ids64`](ids64/README.md) | BBD on FX2 id 0x25 in a 64-id image (DSP dispatch and ColdFire tables grown). |
@@ -60,18 +85,24 @@ Each carries one module, or one combination, for that module's gates: `make chec
 | [`lock-edit`](lock-edit/README.md) | stock effects with LOCK EDIT ([TRIG]+[BANK] in grid recording opens the audio editor on the step's sample and slice). |
 | [`lofi-amf-fix`](lofi-amf-fix/README.md) | Reference minimal build: the LO-FI AMF mpysu->mpyuu fix, alone. |
 | [`lofi2`](lofi2/README.md) | LOFI2 beside the stock effects (all but PLATE REV and SPRING REV, whose words it takes). |
+| [`machines`](machines/README.md) | DRUMMER and ANALOG BD in one image: MACHINES gives the track's machine list seven rows, DRUMMER on row 5 and ANALOG BD on row 6, and the list scrolls. |
 | [`midi-follow`](midi-follow/README.md) | Per-track RFOL source selection on MIDI NOTE SETUP; Part-owned bass following. |
 | [`midi-follow-events`](midi-follow-events/README.md) | MIDI Follow with EUCLID and PLOCKS P2 sharing EVENTS notifications. |
 | [`midi-loopback`](midi-loopback/README.md) | Stock effects plus the Part-scoped per-track MIDI loopback routing. |
+| [`midi-loopback-scenes`](midi-loopback-scenes/README.md) | Stock effects plus MIDI Loopback, MIDI Scenes and their bridge: scene CCs follow each track's DEST. |
 | [`midi-scales`](midi-scales/README.md) | All twelve keys and seven modes in the native ARP SETUP KEY control. |
 | [`midi-scenes`](midi-scenes/README.md) | Reference minimal build: the MIDI SCENES ColdFire patch, plus direct-jump so `swd` runs. |
 | [`miniverb`](miniverb/README.md) | Minimal allocator-owned FDN reverb. |
 | [`mods`](mods/README.md) | Every ColdFire mod in one image on the stock effects: MIDI SCENES, KITS, the recorder fixes, the KYOTI direct jump and reload, USB. |
 | [`morph`](morph/README.md) | MORPH (track + UP / DOWN: the scene morph by itself, saved with the project) with STORE and the stock effects. |
+| [`mushrm`](mushrm/README.md) | MU-SHRM on FX1 and FX2 with its own id, and KEYBUS for its KEY, beside the stock effects but DJ EQ and LO-FI, whose words it runs in. |
 | [`mute-modes`](mute-modes/README.md) | stock effects with MUTE_MODES: PERSONALIZE > MUTE MODE (OT, OTFX, OTFX-T, DT-T). |
 | [`octa303`](octa303/README.md) | the OCTA-303 machine (a circuit-modelled TB-303 voice on the ColdFire) with the stock effects. |
+| [`octa303-seam`](octa303-seam/README.md) | the hybrid OCTA-303 (OCTA303 SEAM: FM, filter, VCA, MUFF, DIST and output on the DSP) with dEVILish and the stock effects but DJ EQ, COMPRESSOR, LO-FI and PHASER. |
 | [`octatrick`](octatrick/README.md) | SYNTH MACHINE + SCALE QUANTIZER + DIRECT JUMP + TUNER + USB (20 channels out, 4 in onto A-D) on the stock effects less SPATIALIZER. |
+| [`onehandfill`](onehandfill/README.md) | smoke: ONEHANDFILL alone |
 | [`page-loop`](page-loop/README.md) | stock effects with PAGE LOOP: loop one page of one track, in time. |
+| [`part-sram`](part-sram/README.md) | stock effects with PART SRAM: the frame interrupt's per-track recorder calls read the current Part from SRAM. |
 | [`pattern-mute`](pattern-mute/README.md) | smoke: PATTERN MUTE alone, with STORE (pmute.work) |
 | [`pattern-mute-modes`](pattern-mute-modes/README.md) | smoke: PATTERN MUTE and MUTE_MODES together, stock effects |
 | [`persistent-buffers`](persistent-buffers/README.md) | Recorder buffers BUFFERS/REC1.wav..REC8.wav under the project on SAVE / LOAD. |
@@ -90,6 +121,8 @@ Each carries one module, or one combination, for that module's gates: `make chec
 | [`rig`](rig/README.md) | octabam-bus's delay and reverb bus and FX1 stations, without USB, Octakit or the scene modules: the fixture of the CC MAP, Character and one-aux gates. |
 | [`rnd-name`](rnd-name/README.md) | smoke: RND NAME alone |
 | [`rs64`](rs64/README.md) | remix-switch with id_space=64 and BBD on FX2 id 0x25 in the shared window: the gate for REMIX SWITCH's DSP upload in a grown image. |
+| [`sawww`](sawww/README.md) | the SAWWW machine (a super saw: seven detuned saws a note, chords, on the DSP at the track's source) with the stock effects but DJ EQ and LO-FI. |
+| [`sawww-octa303`](sawww-octa303/README.md) | SAWWW and OCTA303 (the ColdFire voice) in one image: HOOKS gives the track's machine list seven rows, OCTA-303 on row 5 and SAWWW on row 6; a Part holds two machines of either kind. |
 | [`scales`](scales/README.md) | SCALES alone, on the 14 stock effects: ARP SETUP's KEY, the chooser, the snapped notes and the CHROMATIC keys. |
 | [`scales-quantizer`](scales-quantizer/README.md) | SCALES beside SCALE QUANTIZER: the audio tracks' CHROMATIC keys light SCALE on ROOT. |
 | [`scenes-midisc`](scenes-midisc/README.md) | MIDI SCENES + KITS + page-2 scene locks (SCENES P2) + page-2 parameter locks (PLOCKS P2), stock effects. |
@@ -97,7 +130,7 @@ Each carries one module, or one combination, for that module's gates: `make chec
 | [`scope-alone`](scope-alone/README.md) | stock effects with standalone SCOPE and no TUNER module. |
 | [`screen`](screen/README.md) | stock effects with SCREEN. |
 | [`screen-usb`](screen-usb/README.md) | stock + USB MIDI + SCREEN. |
-| [`seq`](seq/README.md) | STORE + SEQ (euclid.work client) with the stock effects. |
+| [`seq`](seq/README.md) | STORE + PLOCKS P2 + SEQ (seq.work client) with the stock effects. |
 | [`shatter`](shatter/README.md) | SHATTER beside the stock effects (all but PLATE REV, whose words it takes). |
 | [`sidechain-compressor`](sidechain-compressor/README.md) | stock effects with SIDECHAIN_COMPRESSOR in COMPRESSOR's row: MON, KEY, KGN, KBAS and KWID on page 2. |
 | [`slow-lfo`](slow-lfo/README.md) | stock effects with SLOW LFO: LFO MULT gains 1/2X, 1/4X and 1/8X on audio and MIDI tracks. |
@@ -116,6 +149,8 @@ Each carries one module, or one combination, for that module's gates: `make chec
 | [`trackpatterns-core`](trackpatterns-core/README.md) | TRACK PATTERNS on the core modules (KITS, DIRECT_JUMP_KYOTI and the other core modules). |
 | [`transient`](transient/README.md) | TRANSIENT beside the stock effects (all but PLATE REV, whose words it takes). |
 | [`trig-mute`](trig-mute/README.md) | stock effects with TRIG MUTE: mute a single trig without deleting it. |
+| [`tuned-comb`](tuned-comb/README.md) | TUNED COMB on FX1 beside the stock effects (all but PLATE REV and SPRING REV). |
+| [`tuned-comb-fx2`](tuned-comb-fx2/README.md) | TUNED COMB live on FX1 and FX2 beside the stock effects (all but PLATE REV and SPRING REV). |
 | [`usb-io-main-ab`](usb-io-main-ab/README.md) | stock - SPATIALIZER + USB (MAIN out, AB in). |
 | [`usb-io-main-abcd`](usb-io-main-abcd/README.md) | stock - SPATIALIZER + USB (MAIN out, ABCD in). |
 | [`usb-io-main-cd`](usb-io-main-cd/README.md) | stock - SPATIALIZER + USB (MAIN out, CD in). |
@@ -130,19 +165,27 @@ Each carries one module, or one combination, for that module's gates: `make chec
 | [`usb-io-tracks-main-cue-abcd`](usb-io-tracks-main-cue-abcd/README.md) | stock - SPATIALIZER + USB (TRACKS MAIN CUE out, ABCD in). |
 | [`usb-io-tracks-main-cue-cd`](usb-io-tracks-main-cue-cd/README.md) | stock - SPATIALIZER + USB (TRACKS MAIN CUE out, CD in). |
 | [`usb-midi`](usb-midi/README.md) | stock + USB MIDI (class-compliant, mirrors DIN). |
+| [`usb-midi-tracks`](usb-midi-tracks/README.md) | stock + USB MIDI + audio-track trigs as USB MIDI (USB only). |
+| [`usb-midi-tracks-hw`](usb-midi-tracks-hw/README.md) | USB MIDI TRACKS + USB + REMOTE + BRAIN + LOAD METER on 13 stock effects: the unit test image. |
+| [`usb-midi-tracks-hw-off`](usb-midi-tracks-hw-off/README.md) | usb-midi-tracks-hw with USB MIDI TRACKS' SEND pinned OFF. |
 | [`usb-out-main`](usb-out-main/README.md) | stock + USB (MAIN) (2 ch: MAIN L/R). |
 | [`usb-out-main-cue`](usb-out-main-cue/README.md) | stock + USB (MAIN CUE) (4 ch: MAIN + CUE). |
 | [`usb-out-master`](usb-out-master/README.md) | stock + USB (MASTER) (2 ch: track 8). |
 | [`usb-out-tracks`](usb-out-tracks/README.md) | stock + USB (TRACKS) (16 ch: the tracks). |
 | [`usb-out-tracks-main-cue`](usb-out-tracks-main-cue/README.md) | stock + USB MIDI + USB AUDIO (20 ch: tracks, MAIN, CUE); PLATE REV harvested for USB's words. |
 | [`usb-out-tracks-post`](usb-out-tracks-post/README.md) | stock + USB (TRACKS POST) (16 ch: the tracks after their own MAIN gain). |
+| [`usb-reset-fix`](usb-reset-fix/README.md) | stock effects with USB RESET FIX: a bus reset clears every mass-storage transfer slot. |
+| [`v06-rig`](v06-rig/README.md) | CX OSC, VCA160 and KEYBUS beside the stock effects but PLATE REV, with REMOTE, USB and REMIX SWITCH for tools/hw/ot_v06.py. |
 | [`varispeed`](varispeed/README.md) | stock effects with VARISPEED: TSTR VARI, QUAN on PTCH. |
+| [`vca160`](vca160/README.md) | VCA160 on FX1 and FX2 with its own id, and KEYBUS for its KEY, beside the stock effects but PLATE REV, whose words it runs in. |
+| [`vca160-meter`](vca160-meter/README.md) | stock-meter-b with VCA160 (its own id) in PLATE REV's words: VCA160's slot cost on a unit. |
 | [`verberation`](verberation/README.md) | VERBERATION alone: the fixture of its render gate. |
 | [`vibrato`](vibrato/README.md) | VIBRATO on FX1 beside the stock effects (all but PLATE REV). |
 | [`vibrato-fx2`](vibrato-fx2/README.md) | VIBRATO live on FX1 and FX2 beside the stock effects (all but PLATE REV). |
 | [`vocoder`](vocoder/README.md) | VOCODER beside the stock effects (all but PLATE REV, whose words it takes, and DJ EQ, so its table sits in X). |
 | [`vocoder-usb`](vocoder-usb/README.md) | The vocoder remix plus USB MIDI and USB audio out, TRACKS MAIN CUE (20 channels over USB: the tracks, MAIN, CUE). |
-| [`void`](void/README.md) | VOID replaces COMB FILTER; PLATE REV words host its DSP. |
+| [`void`](void/README.md) | octabam CORE + VOID beside stock FX; PLATE+SPRING harvested for VOID DSP. |
+| [`void-reson`](void-reson/README.md) | VOID + RESONATOR; PHASER and friends harvested for placement. |
 | [`wavecf`](wavecf/README.md) | the WAVE machine (a 4-voice wavetable voice on the ColdFire) with the stock effects. |
 | [`wavecf-octa303`](wavecf-octa303/README.md) | WAVE and OCTA303 in one image: HOOKS gives the track's machine list seven rows, OCTA-303 on row 5 and WAVE on row 6; a Part holds two machines of either kind. |
 | [`waveload`](waveload/README.md) | CF METER + WAVE LOAD on stock: T8's FX2 BURN = K 4-voice wave engines per frame interrupt, read over USB. |

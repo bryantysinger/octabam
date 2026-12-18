@@ -5,9 +5,9 @@ CORE = ("BRAIN", "STORE", "KITS", "MIDI SCENES", "SCENES P2", "PLOCKS P2",
         "CC MAP", "CC FEEDBACK", "USB",
         "RECORDER LOOP FIX", "BATCH_BUGFIXES", "ERASE_EMPTY_TRIGLESS_LOCKS",
         "QUANTIZE_LIVE_REC_TOGGLE", "REC_TRIG_MUTE", "MUTE_MODES", "PATTERN MUTE",
-        "SCALE QUANTIZER", "TUNER", "DIRECT_JUMP_KYOTI", "RELOAD_FROM_PROJECT", "RLEN PLEN",
-        "ATA WRITE GUARD", "EVENTS",
-        "LOAD METER", "FRAME GUARD", "REMOTE")
+        "SCALE QUANTIZER", "TUNER", "SCOPE", "DIRECT_JUMP_KYOTI", "RELOAD_FROM_PROJECT", "RLEN PLEN",
+        "ATA WRITE GUARD", "ARR ROW CAP", "BROWSE PATH GUARD", "USB RESET FIX", "EVENTS",
+        "LOAD METER", "FRAME GUARD", "FRAME RECOVERY", "PART SRAM", "DELAY REST", "REMOTE")
 # COMPRESSOR's row is SIDECHAIN_COMPRESSOR's: stock COMPRESSOR with a side-chain KEY on page 2, its DSP
 # loaded on demand while a track uses COMPRESSOR (docs/contributing/DEMAND_LOADER.md). Out 1 Nov 2026 (433e22e)
 # with TRANSIENT and DISTORX, back 4 Nov 2026: KEY reads "--" while the side-chain is not loaded (#934).
@@ -23,19 +23,31 @@ VERB_PARTS = ("VERB PARTS",)
 # Every other ColdFire module that can share this image (the ledger; HOOKS joins the pairs that
 # share a stock site). Not here: ANALOG BD (its fixed pre-boot DSP scratch 0x40b00000 is under
 # this much DRAM code), SYNTH MACHINE (the cave 0x400d24d0 the stock DELAY reads, and OCTA303's
-# renderer and resolver), CX OSC (with a host reading the USB audio, a continuous MIDI clock and a program change
-# before START it stopped the DSP frame loop in every image that had it, 1 Nov 2026),
+# renderer and resolver; CX OSC takes that machine slot instead),
 # CF METER IDLE and WAVE LOAD (CF METER's FX2 id is MODULATION's),
-# MIDI LOOPBACK (MIDI SCENES), DIRECT JUMP and PERSISTENT BUFFERS (DIRECT_JUMP_KYOTI and BUFFER
+# DIRECT JUMP and PERSISTENT BUFFERS (DIRECT_JUMP_KYOTI and BUFFER
 # SAVER do their jobs), and the bus and diagnostic modules (TEMPO SYNC, TEMPO BUS, RIG HOSTS, BOOT TRACE).
-# STEM REC, SCOPE, MIDI SCALES and RND NAME are not here either: images with them left program changes
+# SCOPE and MIDI SCALES are not here either: images with them left program changes
 # unapplied in a loader soak (2 to 5 of 32 transitions; none in the images without them) on Sam's MKII, 1 Nov 2026.
+# RND NAME returns here with octabam (pools 128x128); re-soak on this composition is still open
+# (docs/contributing/FAILURE_MODES.md).
+# STEM REC was left out with MIDI SCALES and is back from 2 Dec 2026: its author reports it stable on his MKII after his ColdFire changes.
 # FX2 LOCK is not here: it makes the FX2 chooser's YES close without selecting, and this remix has no engine to lock to a track.
 # Added 7 Nov 2026 (each builds beside the rest; not yet soaked here): SCALES, as in octabam; CHORDS FACTORY with PAGES, the page
 # key it cycles; SCREEN, SLOW LFO, BAR LED and REC CS1 SKIP.
-COLDFIRE = ("SCALES", "OCTA303", "MORPH", "REC THRESHOLD", "BUFFER SAVER", "COPY PROJECT", "SEQ",
+# CX OSC back in with octabam after #1276. The 1 Nov USB-audio stall recipe has not been re-run (FAILURE_MODES.md).
+# PLACE=DRAM beside OCTA303.
+# Added for 0.7 (each builds beside the rest; not yet soaked here): LAZY CHOP with LAZY CHOP TEMPO, LOCK EDIT,
+# SRC3 KEY, TRACK TRIG MODE, XF CURVE and ZOOM KEEP. TRIG MUTE is not here: its trig + FUNC takes the
+# trig-held FUNC + knob turn that removes a lock (PLOCKS P2's page 2 included). PAGE LOOP is not here: a
+# TRACK PATTERNS change to a shorter pattern leaves its looped page past the pattern's end (issue to its author).
+COLDFIRE = ("SCALES", "OCTA303", "CX OSC", "MORPH", "REC THRESHOLD", "BUFFER SAVER", "COPY PROJECT",
+            "RND NAME", "SEQ",
             "TRACK PATTERNS", "VARISPEED",
-            "CHORDS FACTORY", "PAGES", "SCREEN", "SLOW LFO", "BAR LED", "REC CS1 SKIP")
+            "CHORDS FACTORY", "PAGES", "SCREEN", "SLOW LFO", "BAR LED", "REC CS1 SKIP",
+            "LAZY CHOP", "LAZY CHOP TEMPO", "LOCK EDIT", "SRC3 KEY",
+            "TRACK TRIG MODE", "XF CURVE", "ZOOM KEEP",
+            "MIDI LOOPBACK", "MIDI LOOPBACK SCENES", "STEM REC", "ONEHANDFILL", "APPLY SCENE")
 STOCK_FX1 = ("FILTER", "EQUALIZER", "DJ EQ", "PHASER", "FLANGER", "CHORUS", "SPATIALIZER",
              "COMB FILTER", "SIDECHAIN_COMPRESSOR", "LO-FI")
 
@@ -59,9 +71,19 @@ REMIX = Remix(
     # MODULATION's FX2 buffer is 2,048 words, and VERBERATION's ring is 14,366 words, to offset 0x381d,
     # just below the homes (modules/verberation/README.md). So every home is always free of a reverb, and
     # SIDECHAIN_COMPRESSOR's one home, the fourth block's top, is never under one either.
-    fx1=("SPECTRUM", "CHARACTER", "MODULATION") + RESIDENT + STOCK_FX1,   # the chooser order on FX1; the stations also run live on FX2 (SLOTS pin below)
+    # The VERB rows hold the stock reverbs' ids with no chooser row: VERB PARTS turns a Part that names one into
+    # VERBERATION in the matching mode, and an id that reached the engine some other way still runs its code.
+    hidden=("VERB PLATE", "VERB ROOM", "VERB HALL"),
+    # The choosers: stock's FX1 effects first, then the stations (they also run live on FX2: SLOTS pin below)
+    # and RESIDENT, whose RESONATOR is FX1 only and so is FX1's last row. FX2 lists FX1's other rows first, in
+    # FX1's order, so every effect has the same row on both; the FX2-only effects follow, stock ones first.
+    # `modules` keeps the placement order, so no code moves.
+    fx1=STOCK_FX1 + ("SPECTRUM", "CHARACTER", "MODULATION") + RESIDENT,
+    fx2=STOCK_FX1 + ("SPECTRUM", "CHARACTER", "MODULATION", "VIBRATO", "TRANSIENT",
+                     "DELAY", "VERBERATION", "SHATTER"),
+    name_tag=False,   # names as the manifests spell them; NAMETAG=1 puts the build number back
     # DLCOPY follows the five demand entries (x:$33da3 + 8 k, k = 0..4).
-    window=(("DLCOPY", 0x33DCB), ("KEYBUS", 0x33E5E), ("LOAD METER", 0x37DA3), ("LOAD METER:B", 0x37E50),
+    window=(("DLCOPY", 0x33DCB), ("KEYBUS", 0x33E55), ("LOAD METER", 0x37DA3),
             ("SPECTRUM", 0x33820), ("CHARACTER", 0x37820), ("MODULATION", 0x3B820),
             ("SIDECHAIN_COMPRESSOR", 0x3F820), ("SHATTER", 0x3BE00)),
     # DLPUMP loads in this order, and the first free home wins: SIDECHAIN_COMPRESSOR has one home, the fourth
@@ -76,9 +98,9 @@ REMIX = Remix(
                   ("SPECTRUM", 0x37820), ("SPECTRUM", 0x3B820), ("SPECTRUM", 0x3F820),
                   ("CHARACTER", 0x33820), ("CHARACTER", 0x3B820), ("CHARACTER", 0x3F820),
                   ("SHATTER", 0x33820), ("SHATTER", 0x3F820)),
-    # KEYBUS (17 words) fills DLCOPY's tail gap and the loader follows it; SC's bridged stubs then
+    # KEYBUS (27 words) follows DLCOPY with no gap and the loader follows it; SC's bridged stubs then
     # end at 0x33FFF, the block's last resident word.
-    window_loader=0x33E6F,
+    window_loader=0x33E70,
     fallback="NONE",
     settings={("octabam.usb", "TRACKS"): "PRE", ("octabam.usb", "MAIN"): 1,
               ("octabam.usb", "CUE"): 1, ("octabam.usb", "MASTER"): 0,
@@ -86,6 +108,7 @@ REMIX = Remix(
               ("kyoti.mute-modes", "PLACE"): Pin("DRAM"),
               ("octabam.sidechain-compressor", "FORM"): Pin("SHARED"),
               ("octabam.sidechain-compressor", "PLACE"): Pin("DRAM"),
+              ("ilia.cxosc", "PLACE"): Pin("DRAM"),
               # no bus here, so the cycle envelope is not priced with the stations on FX1 only
               **{(f"octabam.{k.lower()}", "SLOTS"): Pin("FX1+FX2")
                  for k in ("SPECTRUM", "CHARACTER", "MODULATION", "VIBRATO")}},

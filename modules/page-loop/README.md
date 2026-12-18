@@ -1,7 +1,7 @@
 # `page-loop` — PAGE LOOP
 
 Author: [Hteah](https://github.com/Hteah).
-Original module by [Hteah](https://github.com/Hteah), from [Hteah/ot-mods](https://github.com/Hteah/ot-mods). Copyright (c) 2026 Hteah. Licensed under MIT; the upstream copyright and permission notice apply to this module.
+Original module by [Hteah](https://github.com/Hteah), from [Hteah/ot-mods](https://github.com/Hteah/ot-mods). Copyright (c) 2026 Hteah. Licensed under MIT: the copyright and permission notice is in [LICENSE](LICENSE).
 
 Loop one 16-step page of one track while you work on it, the way newer
 Elektron machines can. In **GRID RECORDING**, hold **PAGE** and tap **trig 1–4**:
@@ -13,6 +13,10 @@ time with the rest. A toast says `LOOP PAGE n`, `LOOP OFF` or `NO SUCH PAGE`.
 - One loop at a time. It stays on its track when you switch tracks, and keeps
   looping outside GRID RECORDING until you end it.
 - A short last page (a 40-step pattern's page 3) loops the steps it has.
+- Beside **TRACK PATTERNS** (`tp_state`, weak symbol): if the looped track
+  switches to another pattern, PAGE LOOP rechecks that pattern's length —
+  ending the loop if the looped page lies past the new pattern's end (`#1360`),
+  or clamping the page span to the available steps if shorter.
 - On stock, PAGE + trig in GRID RECORDING places a trig and flips the page on
   release. With PAGE LOOP that combo is the loop switch instead. PAGE + REC /
   PLAY / STOP (page copy, clear, paste) are unchanged.

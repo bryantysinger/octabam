@@ -133,6 +133,8 @@ The two tables above.
 | `verify_scenes_p2` | SCENES P2 | per remix | page-2 scene locks reach the DSP frame through the crossfader (snap for a select, lerp for a knob); a page-2 turn with a scene held writes the pool, not the Part (one load, four forked scenarios, `--scenario`) | port, project |
 | `verify_tempo_bus` | TEMPO BUS | image | the TEMPO key opens the bus window, its rows edit the hosts, LEVEL and FUNC + LEVEL set the BPM, the window closes clean (a panel script, `--live-script`, on the image and card `verify_set` stages; `verify_set --stage-only` stages them without running) | port |
 | `verify_repitch` | REPITCH | per remix | the hook contracts, the page (Tier-0), and playback pitch and position speed through a live tempo change, seven cases | port, `.venv`, project |
+| `verify_granular` | GRANULAR | shared | serialized zero-initialized boot data, linked ColdFire descriptor retention/handlers, stock cursor ABI, every Q16 pitch coefficient and fractional carry, exact unity/fractional mono/stereo 16-/24-bit pool-page interpolation, grain overlap/tail and maximum-position overflow guard; synthetic pool/stock-call stubs, not playback proof | `.venv`, built runtime, stock image |
+| `verify_granular_port` | GRANULAR | image | firmware-generated project and synthetic samples through actual FLEX pool, sequencer, both DSPs and MAIN: exact musical pitch, source formats, scan/size/density/scatter, pitch locks/scenes/LFO, retrigger/Stop, ordinary-source/post-FX identity, mixed and multiple tracks, dense two-track load, MAIN clipping/tone-integrity assertions, isolated FX1 versus unchanged FX2, isolated bus sends, bit-identical source under effects, demand-kernel checksum publication and built code words on both cores. Cannot see: chip cycles/cache/DMA deadlines, arbitrary controls or all module combinations; private WAVs/logs/JSON in `out/` | `.venv`, port, built image, stock image; no hardware/card input |
 | `verify_cc_map` | CC MAP | shared | the CC cave re-assembles to its pinned bytes; CC 102-111, 14, 15 write page 2 and clamp to the count; every other CC (62-73 among them) reaches stock | `.venv` |
 | `verify_ccfeedback` | CC FEEDBACK | shared | the knob-change sweep enters the stock CC emitter once per changed byte, gated as stock gates | `.venv` |
 | `verify_kits` | KITS | once, on the smallest carrier | staging through the Part slots, LOAD/SAVE KIT and the list ops, kits.work over a save, reboot and power cycle, migration, Octakit import, a rejected bank file | a project (OT_PROJECT), the port |
@@ -146,7 +148,7 @@ The two tables above.
 | `verify_stems` | STEM REC | per remix | static: MAIN MENU's root and PROJECT as the remix's claims leave them (stock, or BRAIN's root), CONTROL stock, the STEMS rows as shipped, the three detours, the DRAM regions above the runtime's stage; under the port on the THRU fixtures: each track's file equals its read-back after the fader at one fixed lag, MAIN minus the sum of the eight stems is 0 to 7, headers and lengths at 16 and 24 bits, masks, a ring wrap and overflow, RING FULL, SAME MINUTE and a refused card write, the writer's stack peak. Cannot see: the unit's card speed (the port's card latency is a model), the hook's cost in microseconds, the chip's order of the level-6 transfer chain against the frame interrupt, how a take plays back | `.venv`, port, project (`STEMS_TEMPLATE`) |
 | `verify_stems_menu` | STEM REC | per remix | UP+REC opens STEMS as its own window on an MKII and an MKI, and closes it; MAIN MENU's root and PROJECT stay as they were; the cursor's rules (PEAK skipped, the pane's scroll, LEFT and RIGHT on a pair row); the source, pair and format rows; the last source stays on; STEM REC arms and cancels; a take from the keys holds the files its rows chose; the window redraws itself while recording; and, on the MKII, STEMS pixel for pixel against stock PERSONALIZE drawn by the firmware with STEMS's rows in place, in six states. Cannot see: the unit's key timing, how often the unit's UI task redraws, the MKII's own LCD | `.venv`, port, project (`STEMS_TEMPLATE`) |
 | `verify_card_reader` | STEM REC | shared | `emu_card.extract_image`, which reads every STEM REC take back, returns the builder's files byte for byte (empty, one byte, one cluster and one more, many clusters, a long name, nested folders); an empty folder reads as absent; the FAT16 image is pinned by hash; the same files on a FAT32 image, files above cluster 65,535 included, and a too-small FAT32 image refused. Cannot see: how the firmware reads a card | `.venv` |
-| `verify_remix_switch` | REMIX SWITCH | per remix | layout (the runtime, its stage and `.bss` below the mailbox, no DRAM region over the image stage, the reserve past it); BRAIN's REMIXES list, the dialog, the deferred load and the reset sequence; the chainload; every refusal (no mailbox, hash, bootstrap version, size, body); the power-on restore, STARTUP MENU's escape, the DSP park. Cannot see: the reset itself, SDRAM across it, caches, the DSP after a chainload | `.venv`, port |
+| `verify_remix_switch` | REMIX SWITCH | per remix | layout (the runtime, its stage and `.bss` below the mailbox, no DRAM region over the image stage, the reserve past it); BRAIN's REMIXES list, the dialog, the deferred load and the reset sequence; the chainload; every refusal (no mailbox, hash, bootstrap version, size, body); the power-on restore, STARTUP MENU's escape, the DSP park; `osw_quiesce` refusing with the frames stopped. Cannot see: the reset itself, SDRAM across it, caches, the DSP after a chainload, the chain's step reaching 7 (the port's never does), a short card read | `.venv`, port |
 | `verify_boot_trace` | BOOT TRACE | per remix | a normal MKII boot sends notes 1 and 12 (with REMIX SWITCH), then 9, 2 to 8, the PLL byte 22, never 10 or 11, the uploads' 14 and 15 per core and the final echoes 18 = 3, 3; the run goes on past the port's M6a gate, which note 6 races. Cannot see: the MIDI OUT wire (the notes are read from the calls), the unit's own interrupt timing | port |
 | `verify_char_keybus` | CHARACTER | `character-key` | KEY = T1..T8 read from SIDECHAIN_COMPRESSOR's keybus (words planted with `-pokey`; `sctap` does not run under dsp_host): same-core and cross-core slots duck 9.3 dB, unplanted and own-core-window cases hold, KLVL, SELF and KEY 9 bit-identical with SELF. Not the master, `sctap`'s writes or a unit |
 | `verify_char_key` | CHARACTER | shared | KEY = T1 on both cores: a host-fed T3 (core 1) and T6 (core 0, also under four skews) duck in a burst; KEY = T1 with the host unfed holds no gain reduction; no host holds none; SELF is bit-identical fed or not; the master at KEY = T1 equals KEY = SELF; the host's own output is unchanged by Characters reading it. Cannot see: the chip's timing, anything the ColdFire does (knobs are poked into r6) | `dsp_host` |
@@ -173,6 +175,7 @@ is an offline specification test nothing runs.
 | `make verify-bus` (`SAVE=1` first), `verify_bus.py --base REF` | a bus-layout change is behaviour-preserving over every layout in its case list: stamp, edit, compare; or, with `--base`, the merge-base's DEV hatch against this tree's, no stamp (`make reach` runs this form for a change to the build, the DSP toolchain, a module of remix `bus` or the gate). Always remix `bus`: a remix with locked servers renders every layout that moves a server dry. Its `--selftest` injects a send-level nudge and a SEND client at position 0 that registers and sends silence; both change every case. (An extra SEND carrying the same tone as the others is invisible by design: the auto-gain divides N identical sends by N.) |
 | `make verify-delay CAND=...`, `make verify-roll CAND=...` | an alternate delay or reverb engine is bit-identical to the shipping one |
 | `make verify-ident MOD=<insert>`, `make verify-spectrum-ident` (`SAVE=1` first) | a rewritten insert is bit-identical across a knob matrix. `verify_ident.py` renders on the module's own slot (`schema.render_slot`) and adds the other FX slot, payload B (core 1), the unit's 16-sample block, a 2 s run, a ramp of every knob with the select stepping, different L and R inputs and the split call. It also compares the instance block (r7 `$00..$83`) after every block: a word the rewrite stopped writing on purpose is named with `--scratch` (call the script directly for that). A control fails the run when `defaults` and `max` render the same audio, which means the render never reached the module. |
+| `verify_cf_ident.py BASE CAND CARD` (`--self BASE CARD` first) | a ColdFire change leaves what a listener and a MIDI device receive as it was, for one scenario: both images on the same staged card, both DSP cores' audio compared channel by channel up to time shifts (the port runs the DSP in step with the ColdFire, so fewer instructions move the transport start by a few samples), the MIDI byte for byte. `--self` is the control: an image against itself must be IDENTICAL. Cannot see: state that never reaches the outputs in the run, a path the scenario does not take, the unit's timing ([CF_SCAN.md](CF_SCAN.md)) |
 | `make verify-midi` | the note to PITCH path, through a build override |
 | `make verify-two-core`, `make verify-one-bus`, `make verify-knobs`, `make verify-miniverb` | the gates of the tables above, alone |
 
@@ -249,7 +252,9 @@ shared check verifies payload placement, not the correctness of mutable values.
 2. **Print a verdict per check** (`[ok]`/`[FAIL]`), a summary line, and
    exit non-zero on any failure. `[SKIP]` only for a missing instrument,
    project or toolchain, naming what to install; `[ -- ]` when the subject
-   is absent from the remix.
+   is absent from the remix. `tools/verify/gatekit.py` writes these lines
+   (`Gate.check`, `skip`, `na`, `exit_code`) and reads a symbol from the
+   runtime map (`runtime_symbol`).
 3. **Pin arithmetic you can predict.** A render gate compares against a
    number derived from the algorithm or a float reference, never against
    "it sounds right". Prove the gate can fail: a positive control that
@@ -394,25 +399,21 @@ change that reaches one remix runs its shared half and then its per-remix
 half through `check_shards.py` split by gate, instead of a serial
 `make check` in this tree.
 
-**Cached passes** ( `tools/verify/gate_cache.py`). Every job
-`check_shards.py` runs (a remix's whole half, or one gate job) builds the
-remix's image and looks itself up by a key over the image, the job's
-scripts and everything they reach in the tools/ graph, the Makefile, the
-remix's and its modules' tracked files (not the Markdown), every module's manifest, the
-data files in `tools/remix/`, the port's sources, `dsp_asm` and
-`dsp_host` by content, the project (each file's path, size and mtime),
-the `.venv` interpreter, `BUILD` and `OT_BANK`. A hit is reported `cached`
-with the commit and time of the pass, replays the pass's `[SKIP]` lines
-and is not run. Passes are stored in `<git common dir>/octabam-gate-cache/`
-(failures are not), so a pass in one worktree is a hit in every other on
-the machine. In CI the passes and the durations below go through the
-actions cache per unit (`gates-<unit slug>-@<run id>`; the `-@` ends the slug, so
-`check-remix-octabam-` does not restore `check-remix-octabam--project-`'s entry; restored from the newest
-entry of the PR's branch, else of main; passes unused for 14 days are
-dropped), so a push that leaves a remix's image and a gate's inputs alone
-reports those gates `cached`. After a rebase onto a
-main that did not move a remix's image or a gate's inputs, the second run
-before merging is cache hits. `CACHE=0` (`--no-cache`) runs every job. The
+**Cached passes** (`tools/verify/gate_cache.py`). Planning and execution
+use the same `BUILD` override or the Makefile default. Each key covers
+the built image, the job and its arguments, its scripts and their dependencies,
+the Makefile, the port sources, the DSP tools, the Python interpreter, the
+project, `BUILD` and `OT_BANK`.
+
+Most keys also cover the remix and its selected modules, every module
+manifest and the data files in `tools/remix/`. The WAVE CF and OCTA303
+panel checks use the linked symbols, machine row inputs, selected module
+keys, gate definition and fixture helpers instead. A local image, emulator
+or symbol override disables reuse for those checks.
+
+A hit replays the recorded skips and identifies the original commit.
+Passes live in `<git common dir>/octabam-gate-cache/` across worktrees.
+`CACHE=0` (`--no-cache`) runs every job. The
 key cannot see a file a gate reads through a path built at run time, or
 anything outside the repository other than the toolchain and the project.
 `make accept` is not cached. Of the shared half, `module_gates --shared`
@@ -434,11 +435,37 @@ unit per gate job, `check-remix <remix> (<job>)`, which runs `check_shards --onl
 `check_shards.job_names` (the `verify-remix` recipe's scripts, `cycles`, every module gate, `set`, `usb`, and the jobs of
 `reach.SPLIT_EXTRA_UNITS`). A gate with sections is one job per section (`reach.SPLIT_GATE_SECTIONS`: `scales:mki` and
 `scales:mkii`, `verify_scales.py --section`, one model's port runs each; run 43734790095: `scales` alone was
-3630 s on octabam, 4430 s on octabam-verbs and 2687 s on octabam-bus, each unit's whole wall time). A name that is no gate job is
+3630 s on octabam, 4430 s on octabam-verbs and 2687 s on octabam-bus, each unit's whole wall time; `dlload:core`, `:guard`,
+`:pick`, `:pick-move`, `:pick-stuck` and `:runs`, `verify_dlload.py --section`, at most three chooser scenarios to a
+pick section so each is one wave of the port's forked runs; `image:load-meter:open`, `:wrap`, `:calibrate` and `:usb`,
+`verify_load_meter.py --section`, which an image-stage job passes through `module_gates.py --section`). Whole,
+`dlload` took about 30 minutes and `image:load-meter` about 38, and one of them set the wall time of every run that
+reached octabam. A section that needs a project (`Gate.project`) is a project unit itself. A name that is no gate job is
 refused, so the units always cover every gate job once. The shared half is `check-shared` (`SHARED_PART=rest`) and one
 unit per shared module gate, `check-shared (<gate>)` (`SHARED_PART=modules MODULE_GATES_ONLY=<script>`; two modules'
 `verify.py` are `<module dir>/verify`). Past `reach.MATRIX_LIMIT` (250; a GitHub matrix holds 256) a remix's gate jobs share units,
 as few to a unit as fits: `check-remix <remix> (<job> +<n>)`.
+
+The plan job lists the matrix longest first (`reach.longest_first`), by the seconds the gate store recorded for each
+unit's jobs, with an unrecorded unit first: GitHub starts a matrix's jobs about in list order, and a wide plan is past
+the account's 40 concurrent runners, so a slow unit at the end of the list started late and set the run's wall time.
+
+Before that it packs the small units (`reach.pack_small`): units whose recorded gate time is under `PACK_SMALL_S` (4
+minutes) share a unit, up to `PACK_TARGET_S` (10 minutes) of recorded time and `PACK_MAX` (8) units, when they differ only
+in their job list and have the same project flag. A pack is `check-remix <remix> (pack: <first> +<n>)`, one
+`check_shards --only-jobs a,b,...` line whose shards run the jobs side by side, or `check-shared (pack: <first> +<n>)`,
+one `MODULE_GATES_ONLY=a,b,...`. Each unit costs a runner about 1.5 minutes of setup and an image build before its gate
+starts, so a unit of a few seconds' gate work cost minutes and a place among the 40. A unit's own job plans again
+without the store, so the matrix carries a pack's members (`pack`, `REACH_PACK`) and `reach --only` rebuilds the pack
+from them. An unrecorded unit is never packed. A gate whose own script the change edits counts as unrecorded
+(`reach.stale_times`): its past times say nothing of what it runs now, so it is neither packed nor ordered by them.
+A job's record counts the shared gates `module_gates` skipped on their own pass (`check_shards.inner_cached_seconds`):
+a shared gate is keyed on its modules, not the image, so an image job that skipped it this time runs it in full when
+those modules change, and its record is that longer time.
+
+Each PR run uses the base SHA from the pull request event for classification,
+planning, refhash and execution. Before merging, compare that base with
+current main and apply the branch update rules in `AGENTS.md`.
 
 The plan job builds each reached remix's image and leaves out of the matrix every unit whose gate jobs all have a pass recorded
 for the same image and inputs (`reach.py --json --lookup`; the key is `gate_cache.key`, the one the unit computes). The
@@ -446,6 +473,11 @@ omitted units are in the plan's `cached` and on its summary page. A `once` share
 `remix_arg=False` gates), so its unit always runs. The passes are one actions-cache entry (`gate-store-@<run id>`): each
 unit uploads the passes it recorded as an artifact and `gates-result` merges them into the entry; a pass unused for 14 days is
 dropped (a cache hit refreshes the file's mtime).
+
+The build's memo, `out/cache/` (`tools/remix/pack.py`), is carried the same way: the plan job restores the newest
+`build-memo-@<run id>` entry before it builds and saves its own after, and every unit restores this run's entry before it
+builds its remix. An entry is keyed by the sha256 of its whole input, so a stale one is never hit; cold, the packer is most
+of an octabam build (about 150 s cold, 20 s warm). An entry no plan has read for 14 days is dropped.
 
 The units that read `OT_PROJECT` get a project: `tools/hw/ot_fresh.py` boots the port and creates one with the panel script
 (100 s locally, 255 s in CI) in the plan job, once per remix with such a unit, and keeps it in

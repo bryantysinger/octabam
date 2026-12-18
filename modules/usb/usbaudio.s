@@ -26,9 +26,9 @@
 |                           stream's channels (usbaudio_in.s); needs an
 |                           output stream beside it (EP3 IN is its
 |                           implicit-feedback source)
-|   usb_midi      MIDI:    1 on, 0 off (the interface numbers the audio
-|                           shims compare against move with it: usb_ac_iface
-|                           / usb_as_iface / usb_in_iface, latched by cfgsel)
+|   usb_midi      MIDI:    1 on, 0 off (the MIDI function follows the audio
+|                           one; usb_ac_iface / usb_as_iface / usb_in_iface
+|                           are 1/2/3 either way, latched by cfgsel)
 |
 | The defaults (TRACKS PRE, MAIN, CUE, MIDI) are the released image's
 | TRACKS MAIN CUE stream. Every combination lives in every image: one
@@ -87,6 +87,8 @@
 .set QH0_OUT_PTR,0x46c8ce18         | -> EP0 OUT dQH
 .set ENDPTCTRL3, 0xfc0b01cc
 .set USBCMD,     0xfc0b0140
+.set OTGSC,      0xfc0b01a4         | bit 11: B session valid (VBUS), bit 19: its change flag
+.set WD_FRAMES,  8000               | the attach watchdog's wait: about 3 s of frames
 .set ATDTW,      0x00004000         | USBCMD bit 14: the add-dTD tripwire
 .set QH_EP3IN,   0x4ec949c0         | EP3 IN dQH, the fallback when ENDPTLISTADDR
                                     | reads outside SDRAM (audio_qh_resolve)
@@ -194,7 +196,8 @@
 .set PF_MAIN,      2
 .set PF_CUE,       3
 .set PF_MASTER,    4
-.set NSLOT,        4            | power of two: slot arithmetic is a mask
+.set PF_PREHS,     5            | PRE at high speed: the words alone, no stereo sum
+.set NSLOT,       4            | power of two: slot arithmetic is a mask
 .set UNCACHED,     0x08000000   | + an SDRAM address = the same memory,
                                 | cache-inhibited (PLACEMENT.md)
 
@@ -959,8 +962,69 @@ audio_ep3_flush:
     movel   %d2,%a3@+
 .endm
 
+| ---- USB attach watchdog -----------------------------------------------------
+| Stock attaches only from the OTG session-valid interrupt: BSVIS with BSV
+| set calls 0x4001d630, which sets USBCMD.RS, and nothing else does. After a
+| REMIX SWITCH the new image's start-up enables the interrupt (BSVIE) with
+| the flag already gone about one boot in 150, and the unit then runs with no
+| USB device (REMOTE's OTGSC watch, 27 Nov 2026: flags 0x20 instead of 0x2d,
+| USBCMD never 1). This runs the interrupt's session start when VBUS is valid
+| and the controller has not been running for WD_FRAMES frames once the
+| start-up has armed the interrupt (the first version, which did not wait for
+| that, ran the session start in every boot: stock sets RS later than 3 s in). The routine is
+| the interrupt's (0x4001e946), so a host that is attached is not touched.
+| WD_TEST: the run bit is cleared once, when the controller runs with BSVIE armed.
+usb_attach_wd:
+    lea     -16(%sp),%sp
+    moveml  %d0-%d1/%a0-%a1,%sp@
+    .if WD_TEST
+    tstl    wd_age                  | once: when the controller runs with BSVIE armed, the run bit off
+    bnes    .Lwd_notest
+    movel   USBCMD,%d0
+    btst    #0,%d0
+    beqs    .Lwd_notest
+    movel   OTGSC,%d1
+    btst    #27,%d1
+    beqs    .Lwd_notest
+    moveq   #1,%d1
+    movel   %d1,wd_age
+    bclr    #0,%d0
+    movel   %d0,USBCMD
+.Lwd_notest:
+    .endif
+    movel   USBCMD,%d0
+    btst    #0,%d0                  | RS: the controller is running
+    bnes    .Lwd_idle
+    movel   OTGSC,%d0
+    btst    #11,%d0                 | BSV: VBUS is valid
+    beqs    .Lwd_idle
+    btst    #27,%d0                 | BSVIE: the start-up has armed the interrupt; with the flag
+    beqs    .Lwd_idle               | pending it fires at once, so RS still clear after WD_FRAMES is a lost edge
+    movel   wd_count,%d0
+    addql   #1,%d0
+    movel   %d0,wd_count
+    cmpil   #WD_FRAMES,%d0
+    bcss    .Lwd_out
+    clrl    wd_count
+    movel   wd_fired,%d0            | readable over REMOTE's PEEK: how often the race happened
+    addql   #1,%d0
+    movel   %d0,wd_fired
+    jsr     0x4001d630              | the interrupt's session start
+    pea     0x400b986a              | and its message to the UI queue
+    pea     0x460d17ae
+    jsr     0x40000c3c
+    addql   #8,%sp
+    bras    .Lwd_out
+.Lwd_idle:
+    clrl    wd_count
+.Lwd_out:
+    moveml  %sp@,%d0-%d1/%a0-%a1
+    lea     16(%sp),%sp
+    rts
+
     .global audio_frame_shim
 audio_frame_shim:
+    bsr     usb_attach_wd
     | The producer runs only while the host asks for the stream (usbaudio_alt,
     | the SET_INTERFACE request, so from the block after it). His build idled
     | until alt 1 and had 127 underruns at startup on hardware, which is why
@@ -1181,8 +1245,7 @@ producer_usb:
     movel   %d0,prod_end            | 16 frames on
     moveq   #SUM_SHIFT,%d1          | asr.l immediate is 1-8 only: shift via d1
     movel   %d7,%d4                 | d4 = frame bytes for the frame loop
-    mvzb    usb_trk,%d0
-    tstb    %d0
+    mvzb    usb_trk,%d0             | (mvz sets Z)
     beq.w   7f                      | OFF: no bounds/gain pointers
     cmpib   #TRK_POST,%d0
     beqs    6f
@@ -1212,23 +1275,31 @@ producer_usb:
     beqs    8f
     bset    #PF_CUE,%d6
 8:  tstb    usb_master
-    beqs    1f
+    beqs    8f
     bset    #PF_MASTER,%d6
+8:  btst    #PF_PRE,%d6             | PRE at high speed (a1 != 0): the usual
+    beqs    1f                      | stream, tested first in every frame
+    movel   %a1,%d0
+    beqs    1f
+    bset    #PF_PREHS,%d6
 1:
     | ---- the 16 track channels --------------------------------------------
     | PRE: track t's L,R (32-bit, post-FX, pre-fader) with the low byte
     | cleared -- 24 bits, left-justified in the subslot, no saturation needed
     | -- then BYTEREV (ISA_C) to little-endian, one longword store each, at
     | slot + t*8. The same words >> 8 accumulate into the stereo sum in
-    | 24-bit units (d5 = L, d3 = R; eight tracks fit in 27 bits).
+    | 24-bit units (d5 = L, d3 = R; eight tracks fit in 27 bits). At high
+    | speed the sum is not sent, so .Lf_pre_hs stores the words without it.
+    btst    #PF_PREHS,%d6
+    bne.w   .Lf_pre_hs
     btst    #PF_POST,%d6
     bne.w   .Lf_post
     btst    #PF_PRE,%d6
     beq.w   .Lf_notrk
     moveal  %a2,%a0                 | track 0, this frame
+    moveq   #RB_TRACKS-1,%d7
     moveq   #0,%d5                  | L sum
     moveq   #0,%d3                  | R sum
-    moveq   #RB_TRACKS-1,%d7
 2:  movel   %a0@,%d2                | track L
     movel   %d2,%d0
     asrl    %d1,%d0
@@ -1247,8 +1318,6 @@ producer_usb:
     subql   #1,%d7
     bpl     2b
     | ---- the stereo sum: saturate, left-justify, store little-endian --------
-    movel   %a1,%d0
-    bne     .Lf_sum_skip            | high speed: the sum ring is not sent
     movel   %d5,%d2
     SAT24   %d2
     | srcjump counts steps in the summed L sample larger than 800 << 8 (his
@@ -1272,7 +1341,21 @@ producer_usb:
     lsll    #8,%d0
     byterev %d0
     movel   %d0,%a4@+               | sum R
-.Lf_sum_skip:
+    bra     .Lf_fields
+.Lf_pre_hs:                         | PRE at high speed: the words, no sum,
+.if RB_TRACKS != 8                  | the eight tracks unrolled (track t at
+    .error "the unrolled PRE loop is written for eight tracks"
+.endif                              | a2 + t*128, as the loop above walks them)
+    .irp t,0,1,2,3,4,5,6,7
+    movel   %a2@(\t*128),%d2        | track t L
+    clrb    %d2
+    byterev %d2
+    movel   %d2,%a3@+
+    movel   %a2@(\t*128+4),%d2      | track t R
+    clrb    %d2
+    byterev %d2
+    movel   %d2,%a3@+
+    .endr
     bra     .Lf_fields
     | ---- POST: the stems, each track's block times its own MAIN gain --------
     | post_frame's per-sample gains, read in step with the words. The stereo
@@ -1332,17 +1415,20 @@ producer_usb:
     | landed in the next slot's track 8 field and the stream's MASTER
     | channels carried whatever the slot held (read from the source, not
     | measured on a unit).
-    | MAIN (checked): d2/d3 = the pair, byte-reversed
+    | MAIN (checked): d2/d3 = the pair, byte-reversed. In MAIN, CUE and MASTER
+    | every address register is loaded at least two instructions before its
+    | first use, so no load or store takes an address-use stall: prod_src is
+    | read above the box's test (a0 is free there).
+    moveal  prod_src,%a0
     btst    #PF_MAIN,%d6
     beqs    .Lf_nomain
-    moveal  prod_src,%a0
     movel   %a0@(MAIN_CUE_MAIN_OFF),%d2
+    movel   %a0@(MAIN_CUE_MAIN_OFF+4),%d3
+    moveal  prod_pm,%a0
     clrb    %d2
     byterev %d2
-    movel   %a0@(MAIN_CUE_MAIN_OFF+4),%d3
     clrb    %d3
     byterev %d3
-    moveal  prod_pm,%a0
     movel   %d2,%a0@                | MAIN L
     movel   %d3,%a0@(4)             | MAIN R
     addl    %d4,prod_pm
@@ -1355,16 +1441,16 @@ producer_usb:
     movel   %d3,%a4@+               | MAIN R, full speed
 .Lf_nomain:
     | CUE (checked)
+    moveal  prod_src,%a0
     btst    #PF_CUE,%d6
     beqs    .Lf_nocue
-    moveal  prod_src,%a0
     movel   %a0@(MAIN_CUE_CUE_OFF),%d2
+    movel   %a0@(MAIN_CUE_CUE_OFF+4),%d3
+    moveal  prod_pc,%a0
     clrb    %d2
     byterev %d2
-    movel   %a0@(MAIN_CUE_CUE_OFF+4),%d3
     clrb    %d3
     byterev %d3
-    moveal  prod_pc,%a0
     movel   %d2,%a0@                | CUE L
     movel   %d3,%a0@(4)             | CUE R
     addl    %d4,prod_pc
@@ -1382,12 +1468,12 @@ producer_usb:
     btst    #PF_MASTER,%d6
     beqs    .Lf_nomaster
     movel   %a2@((RB_TRACKS-1)*128),%d2
+    movel   %a2@((RB_TRACKS-1)*128+4),%d3
+    moveal  prod_px,%a0
     clrb    %d2
     byterev %d2
-    movel   %a2@((RB_TRACKS-1)*128+4),%d3
     clrb    %d3
     byterev %d3
-    moveal  prod_px,%a0
     movel   %d2,%a0@                | T8 L
     movel   %d3,%a0@(4)             | T8 R
     addl    %d4,prod_px
@@ -1403,8 +1489,7 @@ producer_usb:
     movel   %d2,%a4@+               | T8 L, full speed
     movel   %d3,%a4@+               | T8 R, full speed
 .Lf_nomaster:
-    movel   prod_skip,%d0
-    addal   %d0,%a3                 | the next frame (the tracks' words advanced a3 already)
+    addal   prod_skip,%a3           | the next frame (the tracks' words advanced a3 already)
     lea     %a2@(8),%a2             | next frame
     addql   #8,prod_src
     cmpal   prod_end,%a3
@@ -1434,8 +1519,8 @@ producer_usb:
 | SETTINGS) cannot survive a hand-edited card. Besides the bytes, cfgsel
 | latches the combination's geometry (usb_nch, usb_frame_bytes, the
 | high-speed cap and step) and the audio interface numbers the shims compare
-| against (with MIDI: AC 3 / AS 4 / IN 5; without: 1 / 2 / 3; no audio
-| function: all 0). Clobbers d0-d7/a0-a2.
+| against (AC 1 / AS 2 / IN 3 whatever MIDI is; no audio function: all 0).
+| Clobbers d0-d7/a0-a2.
     .global cfgsel
 | One setting from the CS1 block: its entry offset, or -1 when the value is
 | fixed in the image (pinned: no entry in the block), then the built-in value.
@@ -1617,13 +1702,10 @@ cfgsel:
     clrb    usb_in_iface
     tstb    usb_nch
     beqs    5f
-    mvzb    usb_midi,%d0
-    tstb    %d0
-    beqs    6f
-    moveq   #3,%d0                  | with MIDI: AC 3, AS 4, IN 5
-    bras    7f
-6:  moveq   #1,%d0                  | without: AC 1, AS 2, IN 3
-7:  moveb   %d0,usb_ac_iface
+    moveq   #1,%d0                  | AC 1, AS 2, IN 3: the audio function
+                                    | comes first whatever MIDI is (Linux
+                                    | reads only the first AudioControl)
+    moveb   %d0,usb_ac_iface
     addql   #1,%d0
     moveb   %d0,usb_as_iface
     tstb    usb_inputs
@@ -2188,6 +2270,10 @@ uac2_clock_valid: .byte 0x01
 
 | ---- state -------------------------------------------------------------------
     .balign 4
+wd_count: .long 0                   | frames the attach watchdog has seen VBUS with the controller stopped
+wd_age:   .long 0                   | WD_TEST: frames counted
+    .global wd_fired
+wd_fired: .long 0                   | times the attach watchdog ran the session start
     .global usbaudio_consumed, usbaudio_acc, usbaudio_overruns
     .global usbaudio_underruns, usbaudio_lastn, usbaudio_lastfill
     .global usbaudio_lastbank, usbaudio_bankdup, usbaudio_srcjump
@@ -2242,7 +2328,7 @@ usb_midi:          .byte 0          | MIDI: 0/1
 usb_cfg_ready:     .byte 0          | 1 once the config set matches the block
 usb_nch:           .byte 0          | the stream's channels: 16 x TRACKS + 2 each of MAIN/CUE/MASTER
 usb_ac_iface:      .byte 0          | the audio function's interface numbers
-usb_as_iface:      .byte 0          | (3/4/5 with MIDI, 1/2/3 without, 0 with no audio)
+usb_as_iface:      .byte 0          | (1/2/3 with any audio, 0 with no audio)
 usb_in_iface:      .byte 0
     .balign 4
     .global usb_cfg_sel_fs, usb_cfg_sel_hs, usb_cfg_sel_os_fs, usb_cfg_sel_os_hs

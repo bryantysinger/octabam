@@ -186,6 +186,15 @@ FREE_FX2_IDS_64 = tuple(i for i in range(0x04, 0x40) if i not in STOCK_FX2_IDS)
 STEPPED_ONLY = (6, 7, 8, 9, 10, 11)
 
 
+def machine_signature_error(sig):
+    """Why `sig` cannot sign a machine's FLEX track (Part' + 0x3c + 30 * track), or "" when it can.
+    Two capital letters, the first not 'P', then version 1: the shape VARISPEED's rp_bpt reads as a
+    machine's track. A track BLACKPYRAMIDS_303 left holds its mark 'P' (0x50) and parked knobs there."""
+    if len(sig) != 3 or not all(0x41 <= b <= 0x5A for b in sig[:2]) or sig[0] == 0x50 or sig[2] != 1:
+        return f"signature {sig!r} -- two capital letters, the first not 'P', then version 1 (VARISPEED's rp_bpt)"
+    return ""
+
+
 class YBase(Enum):
     """When a module's `$30000` literal is rewritten to the payload's own base.
 
@@ -1596,7 +1605,7 @@ class Override:
     module: str
 
 
-SELECTABLE = frozenset({"linked", "detours", "symbol_refs", "overrides", "pokes", "claims", "gates"})
+SELECTABLE = frozenset({"dsp", "linked", "detours", "symbol_refs", "overrides", "pokes", "tables", "claims", "gates"})
 
 
 def apply_select(m, keys):
@@ -1683,6 +1692,13 @@ class Module:
     # refuses the pair by name with the reason; the registry refuses a key
     # no module has.
     conflicts: tuple[tuple[str, str], ...] = ()
+    # Module KEYS that must not share an image WITHOUT this one: a bridge for
+    # two modules whose claims never overlap but whose behaviours do (MIDI
+    # SCENES' replacement CC loop bypasses MIDI LOOPBACK's routing). The
+    # ledger refuses a selection holding every key here and not this module;
+    # registry.remix appends it to such a selection. Each key is also in
+    # `requires`.
+    joins: tuple[str, ...] = ()
     # Which slot carries the MODE select, and what each of its positions
     # renames and re-defaults. Empty for a single-engine module.
     mode_slot: int | None = None
@@ -1696,6 +1712,7 @@ class Module:
     category: Category | None = None
     author: str = ""             # a GitHub handle or a name, as the table credits it
     author_url: str = ""         # the author's repository or profile
+    coauthors: tuple[tuple[str, str], ...] = ()   # (name, profile URL) of each further credited person
     evidence: tuple[Evidence, ...] = ()   # schema.Evidence, optional; the form gates read the strongest level
     proof: Proof | None = None            # old form, submodule manifests only: becomes `evidence` (from_proof)
     proof_note: str = ""
@@ -1745,7 +1762,7 @@ class Module:
     # chosen code without asking (modules/usb is the first).
     variant: object | None = None
     # Optional build-time subscription selection: select(frozenset(module keys))
-    # returns linked, detours, symbol_refs, overrides, pokes, claims and gates (SELECTABLE).
+    # returns linked, detours, symbol_refs, overrides, pokes, tables, claims and gates (SELECTABLE).
     # registry.bound applies it after settings, and ledger.check applies it to
     # any selection it is given, so claims, linking, installation, image gates,
     # the matrix and the remixer all see the same subset. It must be
@@ -1802,6 +1819,8 @@ class Module:
         for other, _why in self.conflicts:
             if other == self.key:
                 raise ValueError(f"{self.name}: declares a conflict with itself")
+        if self.joins and (len(self.joins) < 2 or set(self.joins) - set(self.requires)):
+            raise ValueError(f"{self.name}: joins names at least two modules, each also in requires")
         for k in self.keeps:
             for kind, start, length, label in self.write_spans():
                 if start < k.addr + len(k.expect) and k.addr < start + length:
@@ -2294,6 +2313,17 @@ class Remix:
     # offsets have no such exact identity.
     grains: int = 4
     fx1: tuple[str, ...] = ()
+    # THE FX2 CHOOSER, in its own row order. Empty: the order of `modules`
+    # (its menu modules, the hidden ones left out). Set, it lists every
+    # visible FX2 row exactly once (registry.fx2_order refuses anything else)
+    # and moves only the rows: `modules` still decides where code is placed,
+    # so a remix can reorder its chooser without moving a byte of code.
+    fx2: tuple[str, ...] = ()
+    # THE BUILD NUMBER ON NAMES. True appends BUILD to every name whose
+    # MenuEntry asks for it (`build_tag`), so the unit shows which build is
+    # running; False leaves the names as the manifests spell them. NAMETAG=1
+    # in the environment puts the number back on any build (registry.name_tag).
+    name_tag: bool = True
     # The FX id space: 32 is stock's. 64 grows the DSP dispatch tables and
     # the FX2 id tables (tools/build/idspace.py); a module in `fx1` keeps an
     # id below 32 because FX1's own tables stay at 32 entries.
@@ -2381,3 +2411,15 @@ class Remix:
         # registry is in scope: build_bus.py refuses, selftest pins it.
         if len(set(self.fx1)) != len(self.fx1):
             raise ValueError(f"remix {self.name!r}: duplicate fx1 keys")
+        # Unlike fx1, every fx2 key is a module of this remix: FX2's rows are
+        # the remix's own menu modules. Whether the list holds each row is
+        # registry.fx2_order's question, which needs the modules' menus.
+        if len(set(self.fx2)) != len(self.fx2):
+            raise ValueError(f"remix {self.name!r}: duplicate fx2 keys")
+        bad = [k for k in self.fx2 if k not in self.modules]
+        if bad:
+            raise ValueError(f"remix {self.name!r}: fx2={bad} are not in the remix")
+        bad = [k for k in self.fx2 if k in self.hidden]
+        if bad:
+            raise ValueError(f"remix {self.name!r}: fx2={bad} are hidden, and a "
+                             f"hidden module has no chooser row")

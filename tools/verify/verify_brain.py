@@ -382,7 +382,7 @@ def main():
 
     def card_file(files, tail):
         return next((v for k, v in files.items() if k.upper().endswith(tail.upper())), None)
-    to_pane = [(0x1c, 1200)] + [(0x20, 400)] * 4 + [(0x21, 800)] + [(0x31, 800)]     # BRAIN > TEMPLATES (the first row), the PART tab
+    to_pane = [(0x1c, 1200)] + [(0x20, 400)] * 4 + [(0x21, 800)] + [(0x31, 800)]     # BRAIN > TEMPLATES (the first row), the KIT tab
 
     # ---- a PART template: APPLY TO..., a section from a track onto another track ------------------
     # card.work seeded with a PART template whose Part image is the project's Part with T1's FX1 page 1
@@ -403,6 +403,9 @@ def main():
         if kind == brainfile.TEMPLATE_REC:
             pay += brainfile.Value(2, brainfile.BLOB, a.name.encode() + b"\0").encode()
         return brainfile.Record(kind, "stock.part2", payload=pay)
+
+    kitseed = OUT / "tpl_kit_seed.work"
+    kitseed.write_bytes(brainfile.File(brainfile.CARD_WORK, [part_rec(brainfile.TEMPLATE_REC, pblob, name="KIT 07")]).encode())
 
     logon = OUT / "logon.work"       # MIDI LOG is off by default; these runs read the log
     logon.write_bytes(brainfile.File(brainfile.CARD_WORK, [brainfile.Record(
@@ -792,8 +795,13 @@ def main():
                                 "--tree", str(OUT / "tree_menu_usb"), "--out", str(uc)], cwd=ROOT, capture_output=True, text=True)
             if r.returncode:
                 sys.exit(f"verify_brain: stage_card failed:\n{r.stdout[-800:]}{r.stderr[-800:]}")
+            # The cursor opens on APPLY DEFAULTS and skips group headers; the other rows follow
+            # brain.live_table, BRAIN's own settings excepted (brain.c build_set). TRACKS is the
+            # USB group's last row, so other modules' settings sorted before USB move it down.
+            set_rows = [(r.module, s.name) for r, s, _ in brain.live_table(remix, mods) if r.module != "BRAIN"]
+            to_tracks = set_rows.index(("USB", "TRACKS")) + 1
             keys = ([("no", 400), ("proj", 1200)] + [("down", 400)] * 4 + [("right", 800)] + [("down", 400)] * 2 + [("yes", 800)]
-                    + [("down", 300)] * 6 + [("yes", 500)] * 2           # TRACKS: PRE, POST, OFF
+                    + [("down", 300)] * to_tracks + [("yes", 500)] * 2   # TRACKS: PRE, POST, OFF
                     + [("up", 300)] * 3 + [("yes", 500)]                 # MAIN off
                     + [("up", 300)] * 2 + [("yes", 500)]                 # CUE off
                     + [("down", 300), ("yes", 1500)])                    # IN: refused
@@ -812,26 +820,7 @@ def main():
             check(f"settings: USB's IN is refused while TRACKS, MAIN and CUE are OFF (record, key: value {got}; want TRACKS 0, MAIN 0, CUE 0, IN 0)",
                   got.get(7) == 0 and got.get(8) == 0 and got.get(9) == 0 and got.get(11) == 0)
     if in_group("templates"):
-        page, mw, part_at, _ = tpl_run("tpl_save", (0x20, 0x20, 0x31, 0x31))   # SAVE TEMPLATE, then OK
-        trecs = [r for r in brainfile.parse(mw).records if r.kind == brainfile.TEMPLATE_REC] if mw else []
-        got = {v.key: v.data[0] for v in trecs[0].values()} if len(trecs) == 1 else {}
-        check(f"templates: SAVE TEMPLATE from the shortcut writes one template record of the page "
-              f"({len(trecs)}, name {trecs[0].name() if trecs else None!r})  {got}",
-              len(trecs) == 1 and trecs[0].store_id == brain.fx_store_id(ch) and trecs[0].name().startswith("CHAR 01")
-              and got == {k: page[i] for i, k in enumerate(fx1_keys) if k})
-        P = struct.unpack(">I", rd(FX1_TABLE + 4 * ch.menu.fx2_id, 4))[0]
-        mins, cnts = struct.unpack(">12i", rd(P + 0x6a, 48)), struct.unpack(">12i", rd(P + 0x9a, 48))
-        seedv = [mins[i] + (page[i] - mins[i] + 1) % cnts[i] if cnts[i] > 1 else page[i] for i in range(12)]
-        vals = b"".join(brainfile.Value(k, brainfile.BYTE, bytes([seedv[i]])).encode() for i, k in enumerate(fx1_keys) if k)
-        seed = brainfile.File(brainfile.CARD_WORK, [brainfile.Record(brainfile.TEMPLATE_REC, brain.fx_store_id(ch),
-            payload=brainfile.prefix_bytes(brainfile.TEMPLATE_REC, layout=brain.fx_layout(ch), name="TPL 99") + vals)]).encode()
-        want = bytes(seedv)
-        moves = [i for i, k in enumerate(fx1_keys) if k and want[i] != page[i]]
-        _, _, _, lpage = tpl_run("tpl_load", (0x20, 0x20, 0x20, 0x31, 0x31), seed, part_at)  # LOAD TEMPLATE, TPL 99
-        check(f"templates: LOAD TEMPLATE of a seeded TPL 99 writes its values into T1's FX1 page in the current "
-              f"Part ({len(moves)} keyed slots differ from the page before)  {lpage.hex(' ')}  (expected "
-              f"{want.hex(' ')}, unkeyed slots not compared)",
-              len(moves) >= 1 and len(lpage) == 12 and all(lpage[i] == want[i] for i, k in enumerate(fx1_keys) if k))
+        _, _, part_at, _ = tpl_run("tpl_boot", (0x32,))
     if in_group("templates"):
 
         # ---- templates on the stock targets: T1's AMP and LFO pages, MIDI track 1 --
@@ -897,62 +886,44 @@ def main():
                       chan == 0 or prog >= 128 or pc in tx)
     if in_group("panes"):
 
-        # ---- BRAIN > TEMPLATES: APPLY TO..., RENAME, DELETE, edit, NEW ------------
-        # TEMPLATES has four tabs, PART first, then FX, MIDI, PROJECT; each template's screen is the
-        # actions (APPLY TO..., SET AS DEFAULT where the target has one, SAVE, RENAME, DELETE), a VALUES
-        # line, then its values. card.work seeded with one CHARACTER template TPL 07 (its first slot 5):
-        # the FX tab lists it under a heading.
-        #   load    APPLY TO..., the slot list (T1 FX1 first, CHARACTER there): T1's FX1 page slot 0 becomes 5
+        # ---- BRAIN > TEMPLATES: RENAME, DELETE, NEW -------------------------------
+        # TEMPLATES has three tabs: KIT, MIDI, PROJECT; each template's screen is the actions (APPLY TO,
+        # SET AS DEFAULT where the target has one, SAVE, RENAME, DELETE), a VALUES line, then its values.
+        # card.work seeded with one KIT template KIT 07 (the KIT tab lists it under a heading).
         #   rename  RENAME, the name editor (its cursor opens after the name):
         #           UP sets the character there ('0', measured under the port), YES
         #   delete  DELETE: the record leaves card.work
-        #   edit    RIGHT three times on the first value, SAVE: the record holds 8
-        #   new     no card.work: NEW PART TEMPLATE, YES on the name (PART 01): one stock.part2 record, the
+        #   new     no card.work: NEW KIT TEMPLATE, YES on the name (KIT 01): one stock.part2 record, the
         #           Part's 6,322 bytes and the project's name
-        tseed = OUT / "tpl_pane_seed.work"
-        tseed.write_bytes(brainfile.File(brainfile.CARD_WORK, [brainfile.Record(brainfile.TEMPLATE_REC, brain.fx_store_id(ch),
-            payload=brainfile.prefix_bytes(brainfile.TEMPLATE_REC, layout=brain.fx_layout(ch), name="TPL 07")
-            + brainfile.Value(fx1_keys[0], brainfile.BYTE, b"\x05").encode())]).encode())
-        fx_tab = [(0x21, 400), (0x20, 400)]                                               # the FX tab, its first template
+        tseed = kitseed
+        kit_row = [(0x20, 400)]                                                           # the KIT tab, its first template
         def pane_recs(files):
             w = card_file(files, "BRAIN/CARD.WORK")
-            return [(r.store_id, r.name(), {v.key: v.data[0] for v in r.values()})
-                    for r in brainfile.parse(w).records if r.kind == brainfile.TEMPLATE_REC] if w else []
-        files, _, (drv0,) = ui_run("tpl_pane_load", [(0x32, 400)] + to_pane + fx_tab + [(0x31, 3000), (0x31, 800), (0x31, 800), (0x31, 2500)],
-                                   roots=((tseed, "BRAIN/card.work"),), dumps=((part_at + 0x8eea6, 1),))
-        check(f"templates: BRAIN > TEMPLATES, APPLY TO... on TPL 07, T1 FX1, sets T1's FX1 slot 0 to 5  {drv0.hex()}",
-              drv0[0] == 5)
-        fid = brain.fx_store_id(ch)
-        files, _, _ = ui_run("tpl_pane_rename", [(0x32, 400)] + to_pane + fx_tab + [(0x31, 3000), (0x20, 500), (0x20, 500), (0x20, 500),
-                                                                          (0x31, 1200), (0x33, 300), (0x31, 2500)],
-                             roots=((tseed, "BRAIN/card.work"),))     # APPLY TO..., SET AS DEFAULT, SAVE, RENAME: the editor
+            return [(r.store_id, r.name()) for r in brainfile.parse(w).records if r.kind == brainfile.TEMPLATE_REC] if w else []
+        files, _, _ = ui_run("tpl_pane_rename", [(0x32, 400)] + to_pane + kit_row + [(0x31, 3000)] + [(0x20, 500)] * 3
+                                                                          + [(0x31, 1200), (0x33, 300), (0x31, 2500)],
+                             roots=((tseed, "BRAIN/card.work"),))     # APPLY TO KIT, SET AS DEFAULT, SAVE, RENAME: the editor
         recs = pane_recs(files)
-        check(f"templates: BRAIN > TEMPLATES, RENAME on the template's screen renames TPL 07 through the name editor "
-              f"(UP, YES) to TPL 070, its value kept  {recs}", recs == [(fid, "TPL 070", {fx1_keys[0]: 5})])
-        files, _, _ = ui_run("tpl_pane_delete", [(0x32, 400)] + to_pane + fx_tab + [(0x31, 3000)] + [(0x20, 500)] * 4 + [(0x31, 2500)],
+        check(f"templates: BRAIN > TEMPLATES, RENAME on the template's screen renames KIT 07 through the name editor "
+              f"(UP, YES) to KIT 070  {recs}", recs == [("stock.part2", "KIT 070")])
+        files, _, _ = ui_run("tpl_pane_delete", [(0x32, 400)] + to_pane + kit_row + [(0x31, 3000)] + [(0x20, 500)] * 4 + [(0x31, 2500)],
                              roots=((tseed, "BRAIN/card.work"),))     # ... DELETE
         recs = pane_recs(files)
-        check(f"templates: BRAIN > TEMPLATES, DELETE on the template's screen removes TPL 07  {recs}", recs == [])
-        files, _, _ = ui_run("tpl_pane_edit", [(0x32, 400)] + to_pane + fx_tab + [(0x31, 3000)] + [(0x20, 400)] * 5 + [(0x21, 400)] * 3
-                                                                          + [(0x33, 400)] * 3 + [(0x31, 2500), (0x31, 2500)],
-                             roots=((tseed, "BRAIN/card.work"),))     # DOWN x5 to the first value (past the VALUES line), RIGHT x3, UP x3 to SAVE
-        recs = pane_recs(files)
-        check(f"templates: BRAIN > TEMPLATES, the template's screen: RIGHT three times raises the first value 5 to 8 "
-              f"and SAVE writes it  {recs}", recs == [(fid, "TPL 07", {fx1_keys[0]: 8})])
+        check(f"templates: BRAIN > TEMPLATES, DELETE on the template's screen removes KIT 07  {recs}", recs == [])
         files, _, _ = ui_run("tpl_pane_new", [(0x32, 400)] + to_pane + [(0x31, 1200), (0x31, 4000)])
         w_ = card_file(files, "BRAIN/CARD.WORK")
         prec = [r for r in brainfile.parse(w_).records if r.kind == brainfile.TEMPLATE_REC] if w_ else []
         pv = prec[0].values() if len(prec) == 1 else []
-        check(f"templates: BRAIN > TEMPLATES, NEW PART TEMPLATE and YES on the name editor's PART 01 write one stock.part2 "
+        check(f"templates: BRAIN > TEMPLATES, NEW KIT TEMPLATE and YES on the name editor's KIT 01 write one stock.part2 "
               f"record: the Part's 6,322 bytes and the project's name  "
               f"{[(r.store_id, r.name()) for r in prec]}",
-              len(prec) == 1 and prec[0].store_id == "stock.part2" and prec[0].name().startswith("PART 01")
+              len(prec) == 1 and prec[0].store_id == "stock.part2" and prec[0].name().startswith("KIT 01")
               and len(pv) == 2 and len(pv[0].data) == 6322 and pv[1].data.rstrip(b"\0") == a.name.encode())
     if in_group("panes"):
         pseed2 = OUT / "tpl_part_seed.work"
         pseed2.write_bytes(brainfile.File(brainfile.CARD_WORK, [part_rec(brainfile.TEMPLATE_REC, pblob)]).encode())
         parea = [(0x31, 3000), (0x31, 800), (0x20, 600), (0x31, 800), (0x20, 600), (0x31, 800), (0x20, 600), (0x31, 2500)]
-        # the template (PART tab, its first row after NEW), YES; APPLY TO...; FX; FROM T1; ONTO T2; OK
+        # the template (KIT tab, its first row after NEW), YES; APPLY TO...; FX; FROM T1; ONTO T2; OK
         files, _, (db_, part_, w126, w120, t2fx, t2amp) = ui_run(
             "tpl_part_apply", [(0x32, 400)] + to_pane + [(0x20, 400)] + parea,
             roots=((pseed2, "BRAIN/card.work"),),
@@ -963,14 +934,19 @@ def main():
               t2fx[0] == 77 and t2amp[0] != 66)
     if in_group("panes"):
 
-        # ---- a PART template: APPLY TO..., WHOLE PART --------------------------------------------------
+        # ---- a KIT template: APPLY TO..., WHOLE KIT --------------------------------------------------
         # The template's Part image has valid FX ids (0 = NONE), valid machines and scene selections, and a
-        # byte pattern everywhere else. WHOLE PART, then the live Part: every section's bytes equal the
-        # template's (FX, LFO, INPUT SRC, MIDI TRACKS, SCENES, MACHINES), the bytes no section carries
-        # (the AMP pages, the levels, the sample slots) still the project's own.
+        # byte pattern everywhere else. WHOLE KIT, then the live Part: every section's bytes equal the
+        # template's (FX, LFO, SRC, AMP, MIDI TRACKS, SCENES, MACHINES), the bytes no section carries
+        # (the levels, the sample slots) still the project's own. NEIGHBOR's page bytes are 0, as on any
+        # Part: stock never writes them, and VARISPEED's rp_migrate reads a nonzero pattern there as an
+        # older build's park beside BLACKPYRAMIDS_303's bytes and writes the voice's mark back over it.
         def whole_fn(b):
             for k in range(16):
                 b[k] = 0
+            for t in range(8):
+                for page in (0x02a, 0x1da):
+                    b[page + t * 30 + 18:page + t * 30 + 24] = bytes(6)
             for t, m in enumerate((0, 1, 2, 0, 4, 1, 0, 2)):
                 b[0x22 + t] = m
             b[0x10], b[0x11] = 2, 5
@@ -983,13 +959,13 @@ def main():
             roots=((wseed, "BRAIN/card.work"),), dumps=((part_at + 0x8ed80, 6322),))
         def span(b, off, n): return b[off:off + n]
         secs = {"FX ids": (0x00, 16), "FX pages 1": (0x126, 12), "LFO": (0x11a, 6), "LFO designer": (0x1702, 304),
-                "INPUT SRC T1 page": (0x02a + 12, 18), "MIDI T1 page 1": (0x3e2, 32), "scenes T1 lock": (0x662, 32),
+                "SRC T1 page 1": (0x02a, 30), "SRC T1 page 2": (0x1da, 30), "AMP T1 page 1": (0x120, 6), "AMP T1 page 2": (0x2f8, 6), "MIDI T1 page 1": (0x3e2, 32), "scenes T1 lock": (0x662, 32),
                 "scene A, B": (0x10, 2), "machines": (0x22, 8)}
         bad = [n for n, (o, c) in secs.items() if span(live1, o, c) != span(wblob, o, c)]
-        kept = [n for n, (o, c) in {"AMP T1 page 1": (0x120, 6), "levels": (0x12, 16), "sample slots": (0x2ca, 40)}.items()
+        kept = [n for n, (o, c) in {"levels": (0x12, 16), "sample slots": (0x2ca, 40)}.items()
                 if span(live1, o, c) != span(live0, o, c)]
-        check(f"templates: PART template APPLY TO..., WHOLE PART: every section equals the template's "
-              f"(differing: {bad or 'none'}); the AMP page, the levels and the sample slots keep the project's "
+        check(f"templates: PART template APPLY TO..., WHOLE KIT: every section equals the template's "
+              f"(differing: {bad or 'none'}); the levels and the sample slots keep the project's "
               f"(changed: {kept or 'none'})", not bad and not kept)
     if in_group("panes"):
 
@@ -1211,20 +1187,22 @@ def main():
     if in_group("screens"):
 
         # ---- mode: MODE DEFAULTS' view takes the card's values ------------------
-        if "MODE DEFAULTS" in remix.modules and t1.mode_views:
+        # The effect needs a view that leaves out a named slot. DELAY SERVER's GRAIN does; MODULATION's views list
+        # every named slot but MODE (each sets LOFI to 0), so the other remixes use SPECTRUM, whose views are sparse.
+        me = t1 if bus else mods.get("SPECTRUM")
+        if "MODE DEFAULTS" in remix.modules and me is not None and me.mode_views:
             mcopy = OUT / "project_mode"
             shutil.rmtree(mcopy, ignore_errors=True)
             shutil.copytree(copy, mcopy)
-            ot_project.set_fx(mcopy, "fx2", 1, t1.key, page=[p.default or 0 for p in t1.params[:6]],
-                              page2=[p.default or 0 for p in t1.params[6:12]], guard=False)
+            ot_project.set_fx(mcopy, "fx2", 1, me.key, page=[p.default or 0 for p in me.params[:6]],
+                              page2=[p.default or 0 for p in me.params[6:12]], guard=False)
             if bus:      # GRAIN's view lists FDBK, SCTR, GLEN; DEL (slot 0) is the slot it does not list
                 card_vals, slot_of, mode_label, skipped = {"FDBK": 77, "SCTR": 33, "GLEN": 2, "DEL": 5}, \
                     {"FDBK": 2, "SCTR": 7, "GLEN": 9, "DEL": 0}, "GRAIN", 0
-            else:        # MODULATION's mode 1 lists RATE, DLY, FDBK; LOFI (slot 4) is the slot it does not list
-                card_vals, slot_of, mode_label, skipped = {"RATE": 77, "DLY": 33, "FDBK": 100, "LOFI": 5}, \
-                    {"RATE": 0, "DLY": 2, "FDBK": 3, "LOFI": 4}, 1, 4
+            else:        # the call steps MODE from LADR to SEM; SEM lists SHPE (slot 7); FREQ (slot 0) is a slot it does not list
+                card_vals, slot_of, mode_label, skipped = {"SHPE": 77, "FREQ": 5}, {"SHPE": 7, "FREQ": 0}, "SEM", 0
             mwork = OUT / "mode_card.work"
-            mwork.write_bytes(ot_brain.set_default(None, t1, card_vals, mode=mode_label))
+            mwork.write_bytes(ot_brain.set_default(None, me, card_vals, mode=mode_label))
             card = OUT / "mode.img"
             r = subprocess.run([str(PY), str(ROOT / "tools/emu/ot_emu/stage_card.py"), str(mcopy), a.set_name, a.name,
                                 "--tree", str(OUT / "tree_mode"), "--out", str(card),
@@ -1236,7 +1214,7 @@ def main():
                    "--mount", "--load-ms", "90000",
                    "--step", f"-:dump:{counts_at:#x},{4 * len(COUNTERS)}={cdump}",
                    "--step", "-:poke:0x80000000=0;0x100b14cc=0",
-                   "--step", f"-:call:{FX2_EDITOR:#x},{t1.mode_slot - 6},2",
+                   "--step", f"-:call:{FX2_EDITOR:#x},{me.mode_slot - 6},2",
                    "--step", f"-:dump:{LANES:#x},576={lanes_dump}"]
             with open(log, "w") as fh:
                 fh.write(" ".join(map(str, cmd)) + "\n"); fh.flush()
@@ -1246,16 +1224,18 @@ def main():
             counts = dict(zip(COUNTERS, struct.unpack(f">{len(COUNTERS)}I", cdump.read_bytes())))
             print(f"  mode: counters {counts}")
             lane = lanes_dump.read_bytes()[:72]
-            got_mode = lane[0x38 + t1.mode_slot - 6]
-            view = next(v for v in t1.mode_views if v.mode == 1)
-            check(f"mode: T1 {t1.key} MODE -> {got_mode} (view mode 1)", got_mode == 1)
+            want_mode = brain._mode_value(me, mode_label)
+            got_mode = lane[0x38 + me.mode_slot - 6]
+            view = next(v for v in me.mode_views if v.mode == want_mode)
+            check(f"mode: T1 {me.key} MODE -> {got_mode} (view mode {want_mode})", got_mode == want_mode)
             for slot, val in sorted(view.defaults.items()):
                 want_v = next((card_vals[n] for n, s in slot_of.items() if s == slot and n in card_vals), val)
                 off = (0x18 + slot) if slot < 6 else (0x38 + slot - 6)
                 check(f"mode: slot {slot:2d} lane = {lane[off]:3d}  (view {val}, expected {want_v})", lane[off] == want_v)
+            off = (0x18 + skipped) if skipped < 6 else (0x38 + skipped - 6)
             check(f"mode: slot {skipped}, one the view does not list, skipped ({counts['skip_slot']}) and untouched "
-                  f"(lane {lane[0x18 + skipped]}, default {t1.params[skipped].default or 0})",
-                  counts["skip_slot"] == 1 and lane[0x18 + skipped] == (t1.params[skipped].default or 0))
+                  f"(lane {lane[off]}, default {me.params[skipped].default or 0})",
+                  counts["skip_slot"] == 1 and lane[off] == (me.params[skipped].default or 0))
     print(f"verify_brain: {'ok' if not fails else 'FAILED'} ({fails} failure(s)) -- {OUT}")
     return 1 if fails else 0
 

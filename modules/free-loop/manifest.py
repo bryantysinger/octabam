@@ -33,6 +33,11 @@ Detours (INVESTIGATION.md):
                modes, clears, loop ends, toasts
   fl_rec_stub  the recorder routine's setup pointer 0x40006d1a (`adda.l
                #0x80000cf4,%a4`): a free take records with RLEN MAX
+  fl_reckey_stub the key dispatcher's call of stock's manual sampling
+               0x4006291e (`jsr 0x40083544`): a FREE / GRID track's REC keys
+               (AB, CD, SRC3) are its REC, a free take from the key's source
+  fl_trkrec_stub the same in the routine TRACK + REC reaches, 0x400836d8,
+               at the head of its loop over the tracks 0x40083702
   fl_glyph,    the track status icon renderer 0x4004bee2 / 0x4004c00c:
   fl_draw      a ring while armed, a dot while overdubbing
 and the [TRACK]-held key layer's table pointer 0x400d164e (MORPH's site),
@@ -47,6 +52,8 @@ assembled with HK_UI_TICK, jumps to rl_uitick where it replayed stock. MORPH sta
 """
 
 import dataclasses
+import runpy
+from pathlib import Path
 
 from remix.schema import Category, Detour, Gate, Kind, Linked, Module, Evidence, Level, SymbolRef
 
@@ -66,10 +73,16 @@ GLYPH = 0x4004bee2
 GLYPH_STOCK = H("41f9400c0cb8")                 # lea 0x400c0cb8,%a0 (the edge renderer's state cache)
 DRAW = 0x4004c00c
 DRAW_STOCK = H("7003b08c6618")                  # moveq #3,%d0 ; cmpl %a4,%d0 ; bnes 0x4004c02a
+RECKEY = 0x4006291e
+RECKEY_STOCK = H("4eb940083544")                # jsr 0x40083544 (track, phase): a REC key's manual sampling
+TRKREC = 0x40083702
+TRKREC_STOCK = H("227946c82456")                # movea.l 0x46c82456,%a1 (TRACK + REC's loop over the tracks)
 KEYS_FIELD = 0x400D164E                       # the [TRACK]-held layer's keys pointer
 KEYS_STOCK = 0x400D1594
 
-_UNIT = Linked("fl", "modules/free-loop/free_loop.s", cpu="5475", dram=True)
+# FL_CLIENT: the module's number in STORE's refusal registry (store/manifest.py CLIENT_IDS).
+_CLIENT = runpy.run_path(str(Path(__file__).parents[1] / "store/manifest.py"))["CLIENT_IDS"]["FREE LOOP"]
+_UNIT = Linked("fl", "modules/free-loop/free_loop.s", cpu="5475", dram=True, defsyms=(("FL_CLIENT", _CLIENT),))
 
 
 def select(modules):
@@ -79,7 +92,7 @@ def select(modules):
     from remix import hooks_flags
     defs = tuple((flag, 1) for bridge, flag in (("rec_gate", "HK_REC_GATE"), ("ui_tick", "HK_UI_TICK"))
                  if hooks_flags.on(bridge, "FREE LOOP", modules))
-    return {"linked": (dataclasses.replace(_UNIT, defsyms=defs),)} if defs else {}
+    return {"linked": (dataclasses.replace(_UNIT, defsyms=_UNIT.defsyms + defs),)} if defs else {}
 
 
 MODULE = Module(
@@ -111,6 +124,10 @@ MODULE = Module(
         Detour(TRIG, TRIG_STOCK, "fl", "fl_trig_stub",
                "record builder's machine-trig test: a PLAY STOP track's trigs dropped (a stock empty step)",
                pad_to=8),
+        Detour(RECKEY, RECKEY_STOCK, "fl", "fl_reckey_stub",
+               "key dispatcher: a FREE / GRID track's REC keys (AB, CD, SRC3) are its REC pedal", kind="jsr"),
+        Detour(TRKREC, TRKREC_STOCK, "fl", "fl_trkrec_stub",
+               "TRACK + REC's loop over the tracks: a FREE / GRID track's REC keys are its REC pedal", kind="jsr"),
         Detour(GLYPH, GLYPH_STOCK, "fl", "fl_glyph",
                "edge renderer: armed / overdubbing folded into the cached state", kind="jsr"),
         Detour(DRAW, DRAW_STOCK, "fl", "fl_draw",
@@ -125,6 +142,7 @@ MODULE = Module(
         ("MORPH", "both replace the [TRACK]-held key table 0x400d1594"),
     ),
     gates=(Gate("modules/free-loop/verify.py", remix_arg=False),
-           Gate("tools/verify/verify_free_loop.py", venv=True)),
+           Gate("tools/verify/verify_free_loop.py", venv=True),
+           Gate("tools/verify/verify_c_units.py", remix_arg=False)),
     select=select,
 )

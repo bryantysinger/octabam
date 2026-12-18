@@ -15,7 +15,10 @@ whole, and stock scene copy, paste, undo and clear copy each track's 32
 bytes.
 
 Sites: the frame builder's join after the morph (0x4000cf40), the FX2
-page-2 editor (0x4003a9dc) and FX1's (0x4003abe4), all at instruction
+page-2 editor (0x4003a9dc) and FX1's (0x4003abe4), stock's scene-lock knob
+handlers for scene A (0x40053498) and scene B (0x40052e98), the page-2
+dials (0x40037840, 0x40037bdc) and the SCENE keys' page redraws on hold
+(0x40054c94, 0x40054c70) and release (0x40054cc6), all at instruction
 boundaries with the displaced instructions replayed.
 """
 
@@ -62,10 +65,20 @@ MODULE = Module(
                "stock's scene-lock knob handler, which a held scene installs over "
                "every encoder: with an FX SETUP window open, a page-2 turn goes to the "
                "edit hooks", kind="jmp", pad_to=8),
+        Detour(0x40052E98, H("4fefffe048d70cfc"), "p2scenes", "scene_knob_hook_b",
+               "SCENE B's scene-lock knob handler (its layer 0x400bb2b6 installs it): "
+               "the same routing for scene B", kind="jmp", pad_to=8),
         Detour(0x40037840, H("d1fc0008f0841c10"), "p2scenes", "dial2_hook",
                "FX2 page-2 dial: with a scene held, draw that scene's lock", kind="jmp", pad_to=8),
         Detour(0x40037BDC, H("d1fc0008f07e1c10"), "p2scenes", "dial1_hook",
                "FX1 page-2 dial: the same", kind="jmp", pad_to=8),
+        Detour(0x40054C94, H("4eba8cb2588f"), "p2scenes", "scene_draw",
+               "SCENE A's hold: stock's page redraw, then an open FX SETUP window", kind="jsr"),
+        Detour(0x40054C70, H("4eba8cd6588f"), "p2scenes", "scene_draw",
+               "SCENE B's hold: the same", kind="jsr"),
+        Detour(0x40054CC6, H("4eba8c804eb9400418e0"), "p2scenes", "scene_release_draw",
+               "a SCENE key's release: stock's page redraw and 0x400418e0, then an open FX SETUP window",
+               kind="jsr", pad_to=10),
     ),
     # bytes 30, 31 of every (scene, track) block: Part +0x8f3e2 + 0x100*scene
     # + 0x20*track + 30

@@ -47,6 +47,7 @@
         .set    P2P2_OFF,   0x8f084         | part: FX2 page 2
         .set    CELL0,      0x8f400         | part: scene 0's cell 0 (0x8f3e2 + 30)
         .set    NCELL,      8               | cells a scene, 0x20 apart
+        .set    NOTIFY,     0x4005a2b8      | NOTIFY(text, duration): the stock toast
         .set    WEIGHTS,    0x80003c60      | long per track: hi = -xf*258
         .set    SCENE_A_OFF, 0x80000006     | nonzero: scene A disabled
         .set    SCENE_B_OFF, 0x80000007
@@ -73,13 +74,11 @@ frame_hook:
         lea     P2W,%a4                | a4 = this track's cache row
         moveq   #0,%d7                 | d7 = track
 tloop:  lea     TRK_BANK,%a0
-        moveq   #0,%d0
-        moveb   %a0@(0,%d7:l),%d0      | bank
+        movel   #BANK_STRIDE,%d2       | here, between the lea and the load: no address-use stall
+        mvzb    %a0@(0,%d7:l),%d0      | bank
         cmpil   #0xff,%d0
         beq     tnext
-        moveq   #0,%d1
-        moveb   %a0@(8,%d7:l),%d1      | part
-        movel   #BANK_STRIDE,%d2
+        mvzb    %a0@(8,%d7:l),%d1      | part
         mulu.l  %d0,%d2
         movel   #PART_STRIDE,%d3
         mulu.l  %d1,%d3
@@ -88,15 +87,13 @@ tloop:  lea     TRK_BANK,%a0
         moveal  %d2,%a3                | a3 = the track's part window
         lsll    #8,%d0
         orl     %d1,%d0
-        lsll    #8,%d0
         addil   #SEL_OFF,%d2
         moveal  %d2,%a0
-        moveq   #0,%d1
-        moveb   %a0@,%d1               | scene A
+        lsll    #8,%d0                 | here, between the moveal and the load
+        mvzb    %a0@,%d1               | scene A
         orl     %d1,%d0
         lsll    #8,%d0
-        moveq   #0,%d1
-        moveb   %a0@(1),%d1            | scene B
+        mvzb    %a0@(1),%d1            | scene B
         orl     %d1,%d0                | d0 = key
         cmpl    %a4@,%d0
         beq.s   cached
@@ -118,37 +115,36 @@ fa:     tstb    SCENE_B_OFF
         addql   #2,%d5
 fb:     cmpil   #3,%d5
         beq     tnext                  | both off: stock skips the morph too
+        | Each register below is written at least one instruction before it forms an address (no address-use stall).
         lea     WEIGHTS,%a0
+        movel   %d7,%d0
         movel   %a0@(0,%d7:l:4),%d6
+        lsll    #6,%d0
         swap    %d6
         extl    %d6
         negl    %d6                    | d6 = wA = xf*258 (0..0x8000)
-        movel   %d7,%d0
-        lsll    #6,%d0
         lea     %a5@(0,%d0:l),%a1      | a1 = this track's voice record
         | FX2: id -> descriptor, locks at a4@(4) (A) / a4@(10) (B), bytes 48..53
         movel   %a3,%d0
         addil   #ID2_OFF,%d0
         addl    %d7,%d0
-        moveal  %d0,%a0
-        moveq   #0,%d0
-        moveb   %a0@,%d0
+        moveal  %d0,%a2                | the id's address; a2 takes the descriptor below
         lea     DESC2,%a0
+        mvzb    %a2@,%d0
+        moveq   #48,%d4
         moveal  %a0@(0,%d0:l:4),%a2    | a2 = descriptor (0 = none)
         lea     %a4@(4),%a0
-        moveq   #48,%d4
         bsr.w   morph6
         | FX1: locks at a4@(16) / a4@(22), bytes 36..41
         movel   %a3,%d0
         addil   #ID1_OFF,%d0
         addl    %d7,%d0
-        moveal  %d0,%a0
-        moveq   #0,%d0
-        moveb   %a0@,%d0
+        moveal  %d0,%a2
         lea     DESC1,%a0
+        mvzb    %a2@,%d0
+        moveq   #36,%d4
         moveal  %a0@(0,%d0:l:4),%a2
         lea     %a4@(16),%a0
-        moveq   #36,%d4
         bsr.w   morph6
 tnext:  lea     %a4@(32),%a4
         addql   #1,%d7
@@ -162,26 +158,21 @@ tnext:  lea     %a4@(32),%a4
 | or 0, d4 = record byte offset of slot 0, d5 = disabled sides, d6 = wA.
 | Clobbers d0-d3, keeps d4-d7 and a0-a5.
 morph6: movel   %d4,%sp@-
+        moveq   #0,%d3                 | d3 = k, set here: it keeps the index from the loop's first load
         movel   %a3,%sp@-
-        moveq   #0,%d3                 | d3 = k
-mloop:  moveq   #0,%d0
-        moveb   %a0@(0,%d3:l),%d0      | A
-        moveq   #0,%d1
-        moveb   %a0@(6,%d3:l),%d1      | B
+mloop:  mvzb    %a0@(0,%d3:l),%d0      | A
+        mvzb    %a0@(6,%d3:l),%d1      | B
         btst    #0,%d5
         beq.s   ma
-        moveq   #-1,%d0
-        andil   #0xff,%d0
+        movel   #0xff,%d0
 ma:     btst    #1,%d5
         beq.s   mb
-        moveq   #-1,%d1
-        andil   #0xff,%d1
+        movel   #0xff,%d1
 mb:     movel   %d0,%d2
         andl    %d1,%d2
         cmpil   #0xff,%d2
         beq.s   mnext                  | neither side locked
-        moveq   #0,%d2
-        moveb   %a1@(0,%d4:l),%d2      | the knob, as the copier left it
+        mvzb    %a1@(0,%d4:l),%d2      | the knob, as the copier left it
         cmpil   #0xff,%d0
         bne.s   mA
         movel   %d2,%d0
@@ -253,8 +244,7 @@ ucells: cmpil   #15,%d1
         addil   #CELL0,%d1
         moveal  %d1,%a0                | a0 = the scene's cell 0
         moveq   #NCELL,%d3
-ucloop: moveq   #0,%d1
-        moveb   %a0@,%d1               | track<<4 | fx1<<3 | slot2
+ucloop: mvzb    %a0@,%d1               | track<<4 | fx1<<3 | slot2
         btst    #7,%d1
         bne.s   ucnext                 | empty
         movel   %d1,%d2
@@ -430,7 +420,7 @@ ec2:    movel   %a5,%d1
         bne.s   estore
         bsr.w   cempty                 | -> a5 = a free cell or 0
         movel   %a5,%d1
-        beq.w   edone                  | eight locks in the scene: the turn is dropped
+        beq.w   efull                  | eight locks in the scene: the turn is dropped
         moveb   %d0,%a5@(1)            | the value, then the cell's key: the
         movel   %a6,%d1                | frame ISR reads the key first
         moveb   %d1,%a5@
@@ -447,13 +437,27 @@ ecommit:
         lea     REDRAW,%a0
         moveq   #20,%d0
         movel   %d0,%a0@(0,%d1:l)
-        moveq   #1,%d0
+        movel   SCENE_HELD,%d0         | the lock view: 1 A, 2 B (stock's own stores)
         movel   %d0,EDIT_A
+        moveq   #1,%d0
         movel   %d0,EDIT_B
+        bsr.w   setup_refresh          | the SETUP window draws only on its own
+        bra.s   edone
+efull:  bsr.w   p2s_full               | eight locks: say so (stock's toast, as a machine's
+                                       | limit does), then the turn is dropped as before
 edone:  moveq   #0,%d0
         movem.l %sp@,%d2-%d7/%a2-%a6
         lea     %sp@(44),%sp
         rts
+p2s_full:
+        pea     0x30
+        pea     p2s_fullmsg
+        jsr     NOTIFY
+        addql   #8,%sp
+        rts
+p2s_fullmsg:
+        .asciz  "8 PAGE-2 LOCKS"
+        .even
 
 | scene_knob_hook: 0x40053498(encoder, ticks), stock's scene-lock knob
 | handler. A scene key's press installs it as every encoder's handler
@@ -468,26 +472,51 @@ edone:  moveq   #0,%d0
         .set    WINDOW,     0x460d175c
         .set    PAGEKIND,   0x460d1684
         .set    MIDIMODE,   0x80000012
-        .globl  scene_knob_hook
+        .globl  scene_knob_hook, scene_knob_hook_b
 scene_knob_hook:
-        tstl    WINDOW
-        beq.s   sk_stock
-        tstl    SCENE_HELD
-        beq.s   sk_stock
-        tstl    MIDIMODE
-        bne.s   sk_stock
-        movel   %sp@(4),%d1
-        cmpil   #5,%d1
-        bhi.s   sk_stock
-        movel   PAGEKIND,%d0
-        cmpil   #4,%d0
-        beq.w   fx2_edit_hook
-        cmpil   #3,%d0
-        beq.w   fx1_edit_hook
-sk_stock:
+        bsr.s   sk_mine
+        bne.s   sk_take
         lea     %sp@(-36),%sp          | the displaced prologue, then on
         movem.l %d2-%d7/%a2-%a4,%sp@
         jmp     0x400534a0
+| scene_knob_hook_b: 0x40052e98, SCENE B's twin of 0x40053498 (the scene
+| layer 0x400bb2b6 installs it; a 32-byte frame). Without it a page-2 turn
+| with SCENE B held reached stock's B handler, which locks page 1 only:
+| no cell was written.
+scene_knob_hook_b:
+        bsr.s   sk_mine
+        bne.s   sk_take
+        lea     %sp@(-32),%sp          | the displaced prologue, then on
+        movem.l %d2-%d7/%a2-%a3,%sp@
+        jmp     0x40052ea0
+| sk_take: the entry state as the editors see it (sp@(4) = slot, sp@(8) = ticks)
+sk_take:
+        movel   PAGEKIND,%d0
+        cmpil   #4,%d0
+        beq.w   fx2_edit_hook
+        bra.w   fx1_edit_hook
+| sk_mine: Z clear when the turn is a page-2 editor's: an FX1 or FX2 SETUP
+| window open, a scene held, audio mode, a knob 0..5 (sp@(8): the hook's
+| sp@(4), under this call's return). Clobbers d0, d1.
+sk_mine:
+        moveq   #0,%d0
+        tstl    WINDOW
+        beq.s   1f
+        tstl    SCENE_HELD
+        beq.s   1f
+        tstl    MIDIMODE
+        bne.s   1f
+        movel   %sp@(8),%d1
+        cmpil   #5,%d1
+        bhi.s   1f
+        movel   PAGEKIND,%d1
+        cmpil   #4,%d1
+        beq.s   2f
+        cmpil   #3,%d1
+        bne.s   1f
+2:      moveq   #1,%d0
+1:      tstl    %d0
+        rts
 
 | ----------------------------------------------------------- the cells ----
 | cfind: a4 = a scene's cell 0, d0 = the key byte -> a5 = its cell, or 0.
@@ -516,6 +545,80 @@ celoop: tstb    %a0@
         bne.s   celoop
         rts
 cehit:  moveal  %a0,%a5
+        rts
+
+| p2s_op: the held scene's FX2 page-2 lock of one track, for TEMPO BUS's
+| page-2 rows (tempobus helpers.s, a weak reference: the TEMPO window edits
+| the bus hosts' knobs, which the host pages do not draw).
+| In: d1 = op (0 read, 1 set, 2 clear), d0 = the value (set), d2 = slot2
+| (0..5), d4 = track, d5 = part; the held scene from SCENE_HELD.
+| Out: d0 = the lock's value or -1 (read); 0, or -1 when the scene's eight
+| cells are full (set: shows 8 PAGE-2 LOCKS); 0 (clear). Every other
+| register is kept.
+        .globl  p2s_op
+p2s_op: lea     %sp@(-56),%sp
+        movem.l %d1-%d7/%a0-%a6,%sp@
+        movel   %d0,%d3                | d3 = the value
+        movel   %d1,%d6                | d6 = op
+        movel   DBPTR,%d0
+        movel   #PART_STRIDE,%d1
+        mulu.l  %d5,%d1
+        addl    %d1,%d0
+        moveal  %d0,%a3                | a3 = the part's window
+        addil   #SEL_OFF,%d0
+        moveal  %d0,%a0
+        movel   SCENE_HELD,%d1
+        cmpil   #1,%d1
+        beq.s   1f
+        addql   #1,%a0
+1:      moveq   #0,%d7
+        moveb   %a0@,%d7               | d7 = the held scene
+        movel   %d7,%d0
+        lsll    #8,%d0
+        addl    %a3,%d0
+        addil   #CELL0,%d0
+        moveal  %d0,%a4                | a4 = its cell 0
+        movel   %d4,%d0
+        lsll    #4,%d0
+        orl     %d2,%d0                | d0 = track<<4 | slot2 (FX2)
+        moveal  %d0,%a6
+        bsr.w   cfind                  | -> a5 = the cell or 0
+        moveq   #-1,%d0
+        tstl    %d6
+        bne.s   2f
+        movel   %a5,%d1                | read
+        beq.s   pdone
+        moveq   #0,%d0
+        moveb   %a5@(1),%d0
+        bra.s   pdone
+2:      moveq   #1,%d1
+        cmpl    %d1,%d6
+        bne.s   4f
+        movel   %a5,%d1                | set
+        bne.s   3f
+        bsr.w   cempty                 | -> a5 = a free cell or 0
+        movel   %a5,%d1
+        beq.s   pfull                  | eight locks: say so and refuse
+        moveb   %d3,%a5@(1)            | the value, then the key (the frame
+        movel   %a6,%d1                | ISR reads the key first)
+        moveb   %d1,%a5@
+        bra.s   5f
+3:      moveb   %d3,%a5@(1)
+5:      bsr.w   ccommit
+        moveq   #0,%d0
+        bra.s   pdone
+pfull:  bsr.w   p2s_full
+        moveq   #-1,%d0
+        bra.s   pdone
+4:      moveq   #0,%d0                 | clear
+        movel   %a5,%d1
+        beq.s   pdone
+        moveq   #-1,%d1
+        moveb   %d1,%a5@
+        bsr.w   ccommit
+        moveq   #0,%d0
+pdone:  movem.l %sp@,%d1-%d7/%a0-%a6
+        lea     %sp@(56),%sp
         rts
 
 | ccommit: a3 = the part's working window, a5 = the cell, d5 = part.
@@ -553,6 +656,9 @@ ccommit:
         movel   %d0,0x100f8598
         jsr     DIRTY
 | pinval: the next frame re-reads every track's cells. Clobbers d0, d1, a0.
+| p2s_changed: the same for another unit that wrote cells (APPLY SCENE).
+        .globl  p2s_changed
+p2s_changed:
 pinval: lea     P2W,%a0
         moveq   #-1,%d0
         moveq   #8,%d1
@@ -619,7 +725,11 @@ dial1_hook:
 
 | dial: a0 = the Part byte, d6 = kind, fp / d4 as above -> d6 = the value
 | to draw: a held scene's lock, else (with PLOCKS P2 in the remix) a held
-| step's page-2 lock, else the Part byte. Keeps everything but d6 and a0.
+| step's page-2 lock, else the Part byte. A held scene's lock also sets bit
+| 0 of a1, the flags stock passes to the dial renderer (0x400479b4): the
+| value area inverted and the number kept, as a page-1 scene lock draws.
+| a1 is set before both sites and read only by that call (0x4003787c,
+| 0x40037c18). Keeps everything but d6, a0 and a1 bit 0.
 dial:   moveq   #0,%d0
         moveb   %a0@,%d0
         tstl    SCENE_HELD
@@ -666,6 +776,8 @@ db1:    bsr.w   cfind
         beq.s   dnone
         moveq   #0,%d3
         moveb   %a5@(1),%d3
+        moveq   #1,%d0
+        orl     %d0,%sp@(20)           | the saved a1: highlighted
 dnone:  movel   %d3,%d0
         movem.l %sp@,%d1-%d5/%a1/%a4/%a5
         lea     %sp@(32),%sp
@@ -674,6 +786,84 @@ dnoscene:
         jsr     plk_dial               | PLOCKS P2: a held step's page-2 lock
         .endif
 dknob:  movel   %d0,%d6
+        rts
+
+| --------------------------------------------------------- SETUP redraw ----
+| The FX1 / FX2 SETUP window is a popup that stock's page redraw
+| (0x4004d948) and the slots' redraw flags do not reach: with a scene held
+| its dials kept the Part's look until the window next drew itself (on the
+| key's release). The window is drawn again where stock redraws the page:
+| a lock turned or removed (the editor's tail), a SCENE key's hold event
+| (0x40054c80 A, 0x40054c5c B: the lock view on) and its release
+| (0x40054ca4: off). PLOCKS P2 refreshes the same window for held trigs
+| (plk_refresh_setup); the checks are the same.
+        .set    MIDITRK,    0x80000012      | long: nonzero on a MIDI track
+        .globl  scene_draw, scene_release_draw
+
+| scene_draw: the SCENE hold's `jsr 0x4004d948(-1); addql #4,%sp`, then the
+| window. sp@(4) = stock's -1.
+scene_draw:
+        movel   %sp@(4),%sp@-
+        jsr     0x4004d948
+        addql   #4,%sp
+        bsr.w   setup_refresh
+        movel   %sp@,%sp@(4)           | the displaced addql #4,%sp
+        addql   #4,%sp
+        rts
+
+| scene_release_draw: the release's `jsr 0x4004d948(-1); jsr 0x400418e0`
+| (both with the -1 at sp@(4); stock pops it after), then the window.
+scene_release_draw:
+        movel   %sp@(4),%sp@-
+        jsr     0x4004d948
+        addql   #4,%sp
+        movel   %sp@(4),%sp@-
+        jsr     0x400418e0
+        addql   #4,%sp
+        bra.w   setup_refresh
+
+| setup_refresh: the open FX1 or FX2 SETUP window's own draw (the
+| descriptor's callback at +44), on an audio track, only when the shared
+| popup object is that window (open flag, SETUP geometry). Keeps d0, d1,
+| a0, a1; the callback keeps the rest (C ABI).
+setup_refresh:
+        lea     %sp@(-16),%sp
+        movem.l %d0-%d1/%a0-%a1,%sp@
+        tstl    MIDITRK
+        bne.s   srdone
+        movel   PAGEKIND,%d0
+        subql   #3,%d0
+        cmpil   #1,%d0
+        bhi.s   srdone
+        lea     0x400bc25a,%a1        | FX1 SETUP descriptor
+        tstl    %d0
+        beq.s   srwin
+        lea     0x400bc484,%a1        | FX2 SETUP descriptor
+srwin:  movel   %a1@(8),%d0           | its window object
+        beq.s   srdone
+        cmpl    WINDOW,%d0
+        bne.s   srdone
+        moveal  %d0,%a0
+        movel   %a0@(32),%d0
+        btst    #5,%d0
+        beq.s   srdone                | closed
+        movel   %a0@(8),%d0
+        cmpil   #7,%d0
+        bne.s   srdone
+        tstl    %a0@(12)
+        bne.s   srdone
+        movel   %a0@(24),%d0
+        cmpil   #0xf4,%d0
+        bne.s   srdone
+        movel   %a0@(40),%d0
+        cmpil   #0x40,%d0
+        bne.s   srdone                | the shared object is another popup's
+        moveal  %a1@(44),%a0          | the window's draw
+        movel   %a0,%d0
+        beq.s   srdone
+        jsr     %a0@
+srdone: movem.l %sp@,%d0-%d1/%a0-%a1
+        lea     %sp@(16),%sp
         rts
 
 | The cache: 8 rows of 32 -- key (bank, part, scene A, scene B), then the

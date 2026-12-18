@@ -1,4 +1,5 @@
 from remix.schema import Evidence, Level, Remix
+from remix import stock
 
 REMIX = Remix(
     name="pattern-mute-modes",
@@ -7,8 +8,7 @@ REMIX = Remix(
         note="PATTERN MUTE beside MUTE_MODES"),),
     doc="smoke: PATTERN MUTE and MUTE_MODES together, stock effects",
     modules=("PATTERN MUTE", "MUTE_MODES", "STORE",
-             "FILTER", "EQUALIZER", "DJ EQ", "PHASER", "FLANGER",
-             "CHORUS", "SPATIALIZER", "COMB FILTER", "COMPRESSOR", "LO-FI",
-             "DELAY", "PLATE REV", "SPRING REV", "DARK REV"),
+             *stock.EFFECTS),
     fallback="NONE",
+    settings={("octabam.pattern-mute", "ENABLED"): 1},   # no BRAIN here: built in, on
 )

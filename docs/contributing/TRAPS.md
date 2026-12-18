@@ -444,6 +444,13 @@ timing, so a local "clean" is still NOT evidence a bus timing defect is
 gone (a local red IS a defect). When local says clean and hardware says
 broken, believe the hardware and go looking for what the harness omits.
 
+GRANULAR's mixed-effect fixture needed the same distinction: DELAY/DARK REV
+can change the chain even if MODULATION/SPECTRUM never load. `dl_loaded`
+is set when a transfer is armed, not after the DSP accepts its checksum.
+`verify_granular_port` now isolates FX1 against the same FX2 settings and
+checks the published DSP entry, span and built code words on both cores;
+the bus fixture isolates CHARACTER against unchanged nonzero sends.
+
 <a name="trap-trace-do"></a>
 
 ### `dsp_host -trace` skips the body of a `do` loop
@@ -463,6 +470,18 @@ trace in which a `do` is followed by the address after its loop.
 
 Rule: a per-instruction trace of an effect needs `-steptrace`. Without it, every sample loop is
 missing.
+
+<a name="trap-aux-frame-stamp"></a>
+
+### A permanent delay can lose its live flag
+
+Removing the first track calls changed the reverb three blocks after the
+first repeat. The old clear-on-read check could miss a delay stamp written
+between the read and the clear. Seeding the delay counter from the other
+core's rotation also made its starting phase depend on track processing
+time. AUX FRAME keeps the chain open and derives all core B send labels
+from the delay's frame counter. `verify_aux_frame.py` compares the stereo
+returns with and without the first track calls at several core offsets.
 
 <a name="trap-bus-zero-client"></a>
 
@@ -782,7 +801,7 @@ MUTE) does.
 
 <a name="trap-brclr"></a>
 
-### `dsp_asm` puts a label's absolute address in `brclr`'s displacement word
+### `dsp_asm` puts a label's absolute address in the displacement word of `brclr` and `brset`
 
 **`DSP_ASM` PUTS A LABEL'S ABSOLUTE ADDRESS IN `BRCLR`'S DISPLACEMENT
 WORD.** `brclr #0,x1,usbi_nocd` at P:$1098 assembled to `0cc580 00109c`;
@@ -793,8 +812,9 @@ FAULT: PC 0x80000). `bsr` and `do` encode right (`0d1080 000008` is +8).
 The build's roundtrip did not stop it: a decoded label operand matches any
 number in the listing. Fix: write `brclr`'s operand as the displacement, a
 number (`brclr #0,x1,$4`), and check it against the listing's addresses.
-Cost: one in-gate run. Gate: `verify_usb_in`'s
-runtime rows (the DSP faults and no host sample lands).
+A label on `brset` fails the same way. Use `btst` followed by `bcc` or
+`bcs` for a relocatable target. The runtime checks in `verify_usb_in`
+and `verify_aux_tap` exercise the branches.
 
 <a name="trap-cs1-zero"></a>
 
@@ -927,6 +947,21 @@ receives the stock `0x8c` frame command and B does not.
 **Fix and gate:** DLPUMP sends to core B on ping-0 frames only (`verify_dlload`). Whether the unit
 loses the same frames is open.
 
+<a name="trap-void-mute-publisher"></a>
+
+### A published mute marker can coexist with audible DSP noise
+
+On E3, a repeated USB capture found the T5 mute bit and the ColdFire publisher's
+`0x55aa` marker steady while T5 VOID emitted bursts under OTFX with KEY=T1.
+With FX1 set to NONE, T5's readback was zero. Single snapshots missed the
+bursts; the full port passed the same case. The marker in ColdFire RAM did not
+prove the DSP consumed it. Later publisher variants stalled or still leaked;
+EG also faulted with `VEC:0E` at `0x40ac31ea`, cause unconfirmed. For a generator
+that must stop on track mute, use the stock post-FX mixer cut and measure MAIN
+through open, muted and reopened phases. **Gates:** `verify_void_stockcut.py`
+checks the actual ColdFire detour; `verify_void_stockcut_playback.py` checks
+the OTFX fixture's MAIN. Hardware confirmation for the new cut is pending.
+
 <a name="trap-stock-x-scratch"></a>
 
 ### Payload B's frame routine writes `x:$3f7f..$3fbf` every frame, and the guard's base cells were there
@@ -1010,7 +1045,13 @@ selftest, which builds every remix in turn and leaves the LAST one at
 `out/mainos_bus.bin`; the first in-pipeline run booted `warped` looking for
 midi-scenes' loader and reported "loader ran 0x". `verify_dram_boot` now
 rebuilds its remix first. Any verifier that reads `out/` must know who wrote
-it last.
+it last. GRANULAR's first shared-reach run repeated this with
+`out/platform/runtime/runtime.elf`: the shared census had left a runtime
+without `gr_render`, although the standalone linked-code gate passed.
+`verify_granular.py` now builds its registered fixture before reading the
+runtime, or the explicitly requested candidate. Starting it after a
+non-GRANULAR build exercises the ordering regression without changing the
+engine or accepting a stale artifact.
 
 <a name="trap-pipe-exit"></a>
 
@@ -1308,6 +1349,19 @@ hollow line at **h=10** (not h=11, not a fill). Documented in
 `modules/cxosc/page.s` (header + `pg_ic_fdbk` / `pg_ic_decay`) and
 `modules/cxosc/README.md`.
 
+<a id="trap-displaced-instruction-resume"></a>
+### A detour must resume before every displaced instruction it still needs
+
+CX OSC's frame-builder detour at `0x4000d514` replaced the stock `movea.l
+(%a4),%a0` and resumed at `0x4000d51e`. That skipped the following stock
+`mvz.b (%a2),%d0`, which reloads the current START nibble before the second
+FLEX render call. The first render used the normalized START, while the second
+used stale `d0` from the original subframe offset; the packed frame then ended
+with that many silent samples. The audible result was a short dropout/click
+while turning FOLD with decay at infinity. Resume at `0x4000d51c` so the stock
+reload and subsequent offset calculation both run. `verify_cxosc` invokes the
+linked detour with stale `d0` and checks the stock continuation computes zero.
+
 <a name="trap-movem-sp"></a>
 
 ### `moveml %sp@` is the mode-2 form: it stores at sp and leaves sp unchanged
@@ -1514,7 +1568,21 @@ list grows, find every constant near its old size in the code that touches
 the list (a byte search for the clamp found all five), and in a port script
 hold a key only as long as you mean it to repeat. Gate: `verify_hooks`
 (installed: the ten pokes) and `verify_analog_bassdrum_ui` on
-`hooks-machines` (row 5 reached from the bottom of seven).
+`analog-bassdrum`; MACHINES (`modules/machines/verify.py`) runs its list over every top row for one and two clients.
+
+<a id="trap-machine-row-constant"></a>
+
+### A machine's own code compared the list's cursor with row 5
+
+**ONE MACHINE ON ROW 6 PLAYED ONE MODEL AND SHOWED ANOTHER.** With DRUMMER on
+row 5 and ANALOG BD on row 6 (MACHINES), ANALOG BD's engine pool chose 808
+in the Part while its live byte (`0x80000830 + 72 × track`) kept 909.
+`ab_engine_right` opened the pool only when the list's cursor
+(`0x460e738e`) was 5. Every earlier image had ANALOG BD on row 5, so the
+test never failed. The fix: a client reads its row from `<prefix>_mc_row`,
+never a constant, including where it reads stock's cursor. The gate:
+`verify_analog_bassdrum_ui` and `verify_analog_bassdrum_cf` take ANALOG BD's row from
+`ab_mc_row`, and run on `machines`, where it is row 6.
 
 <a id="trap-resident-import-exports"></a>
 ### Resident relinking must not publish imported staging symbols
@@ -1602,6 +1670,23 @@ start` line, and the gate cues every WAV at script 6 s and stages a complete
 project from `tools/hw/ot_fresh.py`. Rule: a gate that compares two events
 puts both on the script's clock; boot and load time move with every module.
 
+<a name="trap-task-tag"></a>
+
+### A gate told the sequencer from a key preview by the port's task tag
+
+**THE TAG IS THE TASK THE WRITE INTERRUPTED.** `verify_trig_mute`'s `play` check
+counted track 1's sample-trig writes (`0x46c7a810` <- `0x1d`) tagged `main` or
+`engine`, to leave out the step keys' previews, which run in `sys`. Every write
+comes from the same pc, `0x4009d42a`; the port tags it with the task the frame
+work interrupted. In `octabam` with TRIG MUTE, one sequencer trig of the muted
+run read `in sys` and was not counted: 1 against the 2 required, so the gate
+failed on `octabam` and `octabam-verbs` while the module worked. The 4 s window held only
+two loops of step 1 at best, so the bare test remix passed at the threshold.
+Fix: count every write from the first `main` or `engine` one on (the play
+scenarios press no key after PLAY) over a 6 s window. Rule: a port task tag
+says what was interrupted, not who wrote; tell writers apart by the script's
+clock or by pc.
+
 <a name="trap-cf-frame"></a>
 
 ### A ColdFire save frame sized for the wrong register count overwrites the return address
@@ -1617,6 +1702,23 @@ build hit three more ISA-C restrictions the assembler reports as `operands
 mismatch`: `eor.l <mem>,Dn` (eor takes Dn as the source), `st <mem>` (Scc
 takes Dn) and `move.b #imm,<abs.l>`. Rule: count registers, then multiply by
 four, once, in a comment next to the frame.
+
+<a name="trap-dram-bss"></a>
+
+### A DRAM unit's `.bss` is not zeroed on the unit; the port boots zeroed RAM
+
+**A DRAM UNIT'S `.BSS` IS NOT ZEROED ON THE UNIT.** The platform loads a
+unit's image and leaves its `.bss` as the boot left it (the depack stage sits
+inside it, `tools/remix/platform_build.py`). The port and `dsp_host` boot
+zeroed RAM, so no port gate sees a flag that is only right when it starts at
+zero. BRAIN's first-snapshot flag in `.bss` halted the unit on every
+power-on ([FAILURE_MODES.md](FAILURE_MODES.md#a-halt-on-every-power-on-exception-vec04-addr400d7790)),
+and an open-window handle in `.bss` made a display hook close a window that
+did not exist. Rule: state read before the unit first writes it goes in
+`.data` (`__attribute__((section(".data")))` in C), or is zeroed by the
+unit itself. `tools/build/c_unit.py` refuses a C unit with `.bss` or
+common symbols; `verify_brain` and `modules/chords/verify.py` check their
+symbols' sections.
 
 <a name="trap-unused-bytes"></a>
 
@@ -1707,6 +1809,24 @@ file layer; write from anything else. **Gate:** `verify_plocks_p2`'s save
 case stages a bank with no `p2lkNN.work` and checks the header SAVE PROJECT
 gives its `.strd`.
 
+<a id="trap-file-two-writes"></a>
+
+### Bus edits and project writes can leave both files damaged
+
+**Symptom.** `auxbus.work` contained project settings starting at byte 32.
+`project.work` contained only 0xff from byte 32 to its end. STORE refused
+the bus settings on CRC failure.
+
+**Cause.** Unconfirmed. The panel handlers called the file layer directly.
+Stock's close routine uses a shared transfer buffer at `0x4ecd3000`.
+
+**Mitigation.** Panel edits mark the table dirty. Write a snapshot through
+STORE at bank write or project save. Check the write and close results
+before copying the working file to the saved project.
+
+**Gate.** `verify_aux_control` checks both files after SAVE PROJECT and
+reloads the card. Check both files on hardware for concurrent write damage.
+
 <a id="trap-stock-scratch-regs"></a>
 
 ### A stock call returns with a0, a1, d0 and d1 changed
@@ -1737,10 +1857,97 @@ open window installed. SCENES P2 hooked the FX SETUP page-2 editors
 (`0x4003a9dc`, `0x4003abe4`) and checked "scene held" inside them, and its gate
 called the editor directly, so it passed while no panel turn with a scene held
 ever reached it: zero calls with SCENE A held, three without (`--watch-pc`,). The user report was "trig locks on FX page 2 work but not scene
-lock". The fix detours `0x40053498` itself. Rule: a gate for a panel gesture
+lock". The fix detours `0x40053498` itself, and SCENE B's twin
+`0x40052e98`: scene B's layer installs its own handler, and with only A's
+detoured a page-2 turn with SCENE B held wrote no lock. Rule: a gate for a panel gesture
 drives the panel (`--live-script`), not the routine you think it reaches; and
 in FX SETUP the first encoder event only shows the readout, the next ones
 edit. **Gate:** `verify_scenes_p2`'s `panel` scenario.
+
+<a id="trap-scene-layer"></a>
+
+### A held scene's input layer goes over a window's: a turn locked a knob the window hid
+
+**SYMPTOM.** In `octabam-bus`, with the TEMPO window open, a turn of A
+with SCENE A held left the window's row (BusDelay's WET) unchanged and
+wrote scene A's lock on T1 flat 0, knob A of the page under the window.
+With the scene held before the window opened, the same turn edited the
+Part and no lock was made. Nothing on screen showed either.
+
+**CAUSE.** A scene key's record (in the main layer `0x400c090a`) carries a
+sub-map: the scene's input layer, `0x400bb2a2` for A and `0x400bb2b6` for
+B. The key dispatcher `0x40031734` appends it to the layer list, on top
+of every layer, before it calls the press handler. That layer defines
+encoders A–F and LEVEL (`0x40053498` for A, `0x40052e98` for B) and the
+encoder pushes (`0x4005435c`, `0x40053a68`), so a window's layer pushed
+earlier loses them all. A window pushed after the scene press is on top,
+and the scene has no say.
+
+**FIX.** TEMPO BUS's layer gives SCENE A and B records of its own: the
+press finds stock's handler in the layers below and calls it, then pops
+the window's layer and pushes it again. The encoders and pushes then
+reach the window, which writes the lock itself (`modules/tempo-bus`
+README, Scene locks). Any window over a page that should keep its knobs
+while a scene is held needs the same.
+
+**GATE.** `verify_tempo_bus`'s `scenes` boot (both orders, scene A and B,
+a push removing a lock, a page-2 cell, no lock on any other flat).
+
+<a id="trap-func-layer"></a>
+
+### A key record in a window's layer is not reached while FUNC is held: FUNC+REC and FUNC+STOP ran stock's
+
+**SYMPTOM.** TEMPO BUS's copy and paste, first built as REC and STOP records
+in the window's layer (`TB_LAYER`) that tested FUNC: under the port FUNC+REC
+copied nothing, and FUNC+STOP pasted nothing. The module's data (`CLIP`,
+`UST`) read all zero after the keys.
+
+**CAUSE.** FUNC's record in the main layer carries a sub-map, and the TEMPO
+layer `0x400bb4ec` carries one of its own (`0x400c52aa`). The dispatcher
+`0x40031734` appends every layer's sub-map for the key to the list before
+the press, so with FUNC held the list ends `… TB_LAYER, 0x400bfa1e,
+0x400c52aa` (list and cache read from the port with FUNC held). Handlers are
+looked up after that rebuild and the last layer naming a key wins (inferred
+from those dumps, not read from the dispatcher's code): REC and STOP resolved to stock's FUNC-map handlers
+(cache `0x46c7d8ee + code*24`: STOP `0x40060eb4`, REC `0x4005e038`). A
+record for FUNC itself in `TB_LAYER` (the scene keys' re-push) is never
+chosen either: the FUNC map has a FUNC record of its own.
+
+**FIX.** FUNC's record in `TB_KEYS` has press and release `-1` (stock's stay)
+and a sub-map of its own, `TB_FLAYER`, holding the REC and STOP records. The
+dispatcher chains every layer's sub-map, this module's last, so `TB_FLAYER`
+is above stock's FUNC maps while FUNC is held and gone at its release.
+FUNC+UP, DOWN and the rest still reach stock's FUNC map.
+
+**GATE.** `verify_tempo_bus`'s `copy/paste` and `copy/undo` boots: the
+values copied, changed and pasted read back from the live lanes. To find a
+layer order like this: dump `0x460d165c` (the list head), walk the `next`
+words, and read the handler cache with the key held.
+
+<a id="trap-shared-framer"></a>
+
+### Two MIDI inputs feed one framer: a USB message replaced DIN's running status
+
+**SYMPTOM.** With a DAW sending program changes over USB and the Octatrack's
+own MIDI out looped into its DIN input, patterns nobody chose were selected
+(#1248). Under the port, DIN `90 3c 64 3d 64`, USB `C0 05`, DIN `3e 64`
+parsed as `90 3c 64 90 3d 64 c0 05 c0 3e c0 64`.
+
+**CAUSE.** USB-MIDI events and DIN bytes reach one FIFO (`0x40092bbc`) and
+one framer (`0x40092bf4`), whose running status (`0x46100b70`), "second data
+byte pending" flag (`0x46100b74`) and half-received message at the write
+index are per framer, not per source. A USB event always carries its status,
+so it sets the running status DIN's later data bytes are read with.
+
+**FIX.** For a USB channel or system common event, `usbmidi_rx_decode` runs
+the framer until the FIFO is empty, saves its state at SR `0x2700`, enqueues
+and frames the event, and restores DIN's state (`usbmidi_rx_rs_save` /
+`_restore`). Anything else that injects bytes into this FIFO needs the same;
+MIDI LOOPBACK posts whole messages to the MIDI thread's queue instead.
+
+**GATE.** `verify_usb_midi_din_mix`: running-status pairs, a USB message
+between a DIN message's two data bytes, a three-byte USB message, and a DIN
+SysEx followed by a stray data byte.
 
 <a id="trap-late-frame"></a>
 **A FRAME INTERRUPT THAT ENTERS ABOUT 150 µs LATE STOPS THE DSP'S FRAME
@@ -1813,3 +2020,142 @@ the maximum, silently omitting the gain pass. Mark such modules with
 The original limiter also used the previous block's level, allowing the
 first transient through. The shared render gates now inject signed impulses
 at and around block boundaries and check the actual first-block peak.
+
+<a id="trap-seq-fx-context"></a>
+
+### A byte read from a long track index selects T1
+
+SEQ stores its zero-based track index in a big-endian long. Reading the
+first byte for an FX descriptor lookup always selected T1. The lookup
+now reads the long and uses the selected Part. PLOCKS P2 stores generated
+locks by bank and pattern, so SEQ passes the bank index separately.
+The SEQ scenario puts effects on T1 and T3, leaves T2 empty, and checks
+both destination selection and the live parameter during playback.
+
+<a id="trap-no-sample-voice"></a>
+
+### A voice with no sample stops on its first frame and takes the retrig count with it
+
+**A VOICE WITH NO SAMPLE ON THE CARD IS STOPPED ON ITS FIRST FRAME, AND THE
+STOP ROUTINE ZEROES THE RETRIG COUNT.** USB MIDI TRACKS read "a retrig count for
+one frame, no repeat ever" under the port (3 Nov 2026) and the search went
+through the renderer for what cleared it. The renderer's sample reader
+`0x40007960` calls the stop routine `0x40006820` when the voice's descriptor
+(voice +4) has +8 non-zero (read 3 for a missing file, +12 = -12) or an empty
+sample (read 1 for an empty slot), and it does so every frame; the routine
+clears render state +4 (`0x8000489c + 40*t`). Note numbers still come out, so
+the trig looks healthy. The fixture staged the slot the file's Part named, and
+an old-layout project's Part reads as garbage while the engine plays another
+machine, and sample locks point elsewhere again. Check voice +4 before reading
+anything downstream of a voice, and put a sample behind every slot the track can
+reach. `--watch-mem`'s PC found this in one run after reading had not.
+**Gate:** `verify_usbmidi_tracks` with OT_PROJECT requires repeats on the wire.
+
+<a id="trap-dormant-buffer"></a>
+
+### A dormant stock buffer can sit inside a live one
+
+**STOCK CODE THAT NOTHING CALLS CAN OWN MEMORY THAT LIVE STOCK CODE ALSO
+USES.** USB MIDI brought up 1.40C's dormant USB-MIDI encoder, whose packet
+buffer `0x4ecc8000` and EP2 OUT buffer `0x4ecc9000` sit 64 and 68 KB into the
+mass-storage read buffer (`0x4ecb8000`, linear through a whole READ). Stock
+never ran both at once. With CLOCK SEND on, a clock packet tore the first word
+of about 2 % of the 64 KB blocks a host read in DISK MODE, the file on the card
+intact, a different block on each read (#1256). Before bringing a dormant
+routine into use, list every stock reference into its buffers' neighbourhood
+(the 4 KB pages and the bases near them) and find what else uses that
+memory, and when. Fix: USB MIDI is paused while the medium is the host's.
+**Gate:** `verify_usb_midi_disk`.
+
+<a name="trap-cf-copy"></a>
+
+### A descriptor-copy test must check the bytes the clone did not overwrite
+
+**A DESCRIPTOR-COPY TEST MUST CHECK THE BYTES THE CLONE DID NOT OVERWRITE.**
+GRANULAR's compiler combined its byte loop into a `move.b` whose source
+post-increment and indexed destination shared a register. Under Unicorn,
+the clone shifted by one byte; tests of the newly written title and knobs
+passed while the untouched header and enables were wrong. Materializing
+the source byte through a volatile temporary prevents that combined form.
+The linked-code and real-port granular gates now compare the retained
+header/tail with the user's stock descriptor and check each parameter's
+range, formatter and handler. This establishes the generated code under
+those instruments, not a claim about the chip's execution of the old form.
+
+<a name="trap-scene-startup"></a>
+
+### A pre-load-step scene seed can be overwritten by sequencer setup
+
+**A PRE-LOAD-STEP SCENE SEED CAN BE OVERWRITTEN BY SEQUENCER SETUP.**
+GRANULAR's scene gate wrote the A endpoint with `--step -:poke`, then
+heard 419.388 Hz instead of 300 Hz; the later B endpoint reached 600 Hz.
+The port executes '-' steps before its sequencer bank/Part and MAIN-level
+setup, which rewrites the same gain weights. Seed them with `--poke`
+after that setup, and use numbered steps for the later transition.
+`verify_granular_port` checks both endpoints in MAIN audio, not only a
+final parameter dump. Its 24-bit cases also set `LOAD_24BIT_FLEX=1` and
+assert the real pool flags: a 24-bit WAV with the setting off loaded a
+16-bit pool and never exercised the intended decoder.
+
+<a name="trap-cf-bss"></a>
+
+### Implicit C globals are not serialized DRAM boot data
+
+**IMPLICIT C GLOBALS ARE NOT SERIALIZED DRAM BOOT DATA.** GRANULAR's state
+and descriptor were implicit zero-initialized globals in `.bss`, outside
+`runtime.bin`. The port's zero-filled memory hid their missing boot bytes;
+the DRAM boot gate rejected the declared mutable ranges as exceeding the
+payload. `-fno-zero-initialized-in-bss` affects explicit initializers, not
+implicit ones: initialize those globals with `= {0}` or `= 0` so the
+compiler places their zeros in serialized `.data`. The linked GRANULAR
+gate checks the zeroed payload ranges before running, and
+`verify_dram_boot` checks their owners, extents and boot delivery.
+
+<a id="trap-timer-callback"></a>
+
+### Cancelling a stock soft timer from its own callback drops every other pending timer
+
+**STOCK'S `UNTIMER` (`0x40031abc`) CALLED FROM INSIDE A TIMER CALLBACK SETS THE
+TIMER LIST'S HEAD TO ZERO.** MORPH's long-press timer cancelled itself from its
+callback whenever a track key was released before the long press. In AED the
+track marker moved to the new track while the title and sample stayed on the
+old one, and the panel stopped redrawing while encoders still changed
+parameters; leaving AED and opening it again cleared it. It happened on about
+half of the track changes. The tick dispatcher (`0x4003197a`) calls the
+head timer's callback, then reads that node's next pointer (`+12`) and stores
+it as the head (`0x460d1e08`). `UNTIMER` of the head node clears that pointer
+(`clrl %a1@(12)`), so the dispatcher stores 0: every other timer in the list is
+never fired or re-armed. Fix: inside a callback, clear only the slot's callback
+field (`0x460d5a28 + 16*slot + 8`); the dispatcher then unlinks the slot and does
+not re-arm it. Call `UNTIMER` from key handlers and other non-callback code only.
+**Gate:** `tools/morph/test_morph.py` (`no_untimer_in_callback`).
+
+
+<a name="trap-port-xfader"></a>
+
+### The port plays silence until a crossfader message arrives
+
+**A PORT RUN WITH THE TRANSPORT PLAYING AND EIGHT TRIGGED TRACKS CAPTURED EXACTLY ZERO ON MAIN.** The ten-entry gain
+table `0x80003c60..0x80003c88` is zero until a crossfader message builds it (`0x4006269a`, CC 48 or the panel
+crossfader's kind-4 message); the panel's ADC scanner that posts it on a unit is not modelled. With a `pot` event or a
+CC 48 at any value, MAIN starts on the next frame. **Fix:** send `pot <n>` before the first audio measurement in a
+scripted run. **Gate:** none; `verify_aux_scenes` sends `pot` first.
+
+<a name="trap-start-after-pc"></a>
+
+### A MIDI start sent 0.1 s after a program change did not start the sequencer
+
+**A 90 S SOAK REPORTED "NO PROBLEMS" WITH THE TRANSPORT STOPPED.** Start (`0xFA`) sent 0.1 s after a program change was
+ignored: `0x800065b8` byte 3 stayed 0, program changes took effect in 0.1 s (a playing unit queues them for tens of
+seconds), the recorder never ran and the load read 31 % where a playing run reads 75 %. The cause of the dropped start is
+not established. **Fix:** wait 3 s after the program change, send the start, and require `0x800065b8` byte 3 to read 1
+before measuring; log it on every poll. **Gate:** none.
+
+<a name="trap-load-settle"></a>
+
+### `wait_running` returns before the loaded project's own state has arrived
+
+**A SOAK SENT ITS CCS ON THE PREVIOUS PROJECT'S BUS CHANNEL.** After leaving DISK MODE, `wait_running` is true while the
+new project's `auxbus.work` is still loading: for about 5 s the BUS channel (`ax_channel`) and the Part table read the
+old project's values (channel 1 against the fixture's 16, sends all zero). **Fix:** wait until the channel and a known
+stored value read as the loaded project's, twice 2 s apart, before sending. **Gate:** none.

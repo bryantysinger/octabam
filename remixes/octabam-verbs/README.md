@@ -1,7 +1,8 @@
 # octabam-verbs
 
 [`octabam`](../octabam/README.md) with [VERBERATION](../../modules/verberation/README.md) in place of the three
-stock reverbs. Everything else is octabam's: the core ColdFire modules, every other ColdFire module that fits,
+stock reverbs. Everything else is octabam's: the core ColdFire modules, including [SCOPE](../../modules/scope/README.md)
+(**DOWN + TEMPO** opens OSC / XY / ALL), every other ColdFire module that fits,
 the 11 other stock effects, and SPECTRUM, CHARACTER, MODULATION, SHATTER and COMPRESSOR's side-chain loaded on
 demand into the DSP's shared window. VIBRATO, TRANSIENT and RESONATOR are resident in the reverbs' words. Where octabam promises that every stock effect stays and works as stock,
 this remix does not.
@@ -10,24 +11,28 @@ this remix does not.
 
 | row | FX1 | FX2 | id | |
 |---|---|---|---|---|
-| VERBERATION | | ✓ | 0x1a | rooms to halls with a desk-style gate; MODE (ROOM, PLATE, HALL, GATED), LCUT, MOD, RATE, SIZE, PRE on page 2 |
-| VERB PLATE | | ✓ | 0x14 (PLATE REV's) | VERBERATION with MODE set to PLATE: a second row, not a second reverb |
-| VERB ROOM | | ✓ | 0x15 (SPRING REV's) | VERBERATION with MODE set to ROOM |
-| VERB HALL | | ✓ | 0x16 (DARK REV's) | VERBERATION with MODE set to HALL |
+| VERBERATION | | ✓ | 0x1a | rooms to halls with a desk-style gate; TYPE (ROOM, PLATE, HALL, 80S), SIZE, PRE, MOD, RATE, GAIN on page 2 |
+| VERB PLATE | | hidden | 0x14 (PLATE REV's) | no chooser row: VERB PARTS turns the id into VERBERATION in PLATE mode |
+| VERB ROOM | | hidden | 0x15 (SPRING REV's) | the same, ROOM mode |
+| VERB HALL | | hidden | 0x16 (DARK REV's) | the same, HALL mode |
 
 - **The stock reverbs are given up.** PLATE REV, SPRING REV and DARK REV are off both choosers; their DSP code is
-  harvested (VERBERATION's 644 words go over PLATE's and part of SPRING's) and their ids are the three rows,
-  which run VERBERATION's one copy of code (`MenuEntry.dsp_of`: the build reports `VERB PLATE id 0x14 ->
-  VERBERATION's code` on both payloads, and a dump reads one pair of entry points for 0x14, 0x15, 0x16, 0x1a).
-- **Old Parts.** A Part saved with a stock reverb opens on its row: [VERB PARTS](../../modules/verb-parts/README.md)
-  rewrites its FX2 pages to the row's defaults as the firmware applies it (`verify_verb_parts` under the port).
+  harvested (VERBERATION's 822 words go over PLATE's and part of SPRING's). Their ids are three hidden rows
+  (`Remix.hidden`: no chooser row, no knob names) that run VERBERATION's one copy of code (`MenuEntry.dsp_of`: the
+  build reports `VERB PLATE id 0x14 -> VERBERATION's code` on both payloads), so an id that reached the engine some
+  way other than a Part apply still runs VERBERATION, not harvested words.
+- **Old Parts.** A Part saved with a stock reverb opens on VERBERATION: [VERB PARTS](../../modules/verb-parts/README.md)
+  rewrites the track's FX2 id to VERBERATION's and its FX2 pages to the matching mode's defaults (PLATE REV in
+  PLATE, SPRING REV in ROOM, DARK REV in HALL) as the firmware applies the Part (`verify_verb_parts` under the
+  port). The card holds the new id once the project is saved.
 - **No reverb guard.** In octabam the stock reverbs run behind a guard (`window_guard`, `modules/dlcopy/dlwrap.asm`)
   and the choosers refuse a reverb over loaded code, with a toast. Here nothing reaches the homes: VERBERATION's ring
   ends at slot offset `0x381d` (14,366 words), the other stock
   effects stop by `0xbff`, MODULATION's FX2 buffer is 2,048 words. So VERBERATION can sit on any track's FX2 beside
   any loaded effect, and the guard, its trampolines and the reverb toasts are not built.
-- **Cost.** VERBERATION counts 247 cycles a sample, about 8.8 % of a core a slot, under the 9.07 % that lets it
-  sit on all eight FX2 slots.
+- **Cost.** VERBERATION counts 255 cycles a sample in every mode, about 9.1 % of a core a slot. With it on all four
+  FX2 slots of a core and MODULATION (8.96 %) on the four FX1 slots, the core is at about 94.6 %, under the 95 %
+  limit.
 
 ## Three more effects, resident
 
@@ -45,5 +50,6 @@ effect and has no such words; octabam-bus's internal P is 584 words short of VIB
 FX1 lists SPECTRUM, CHARACTER, MODULATION, VIBRATO, TRANSIENT, RESONATOR, then the stock effects (17 rows).
 
 The demand loader, the core modules and the ColdFire modules are octabam's; its README describes them. SCALES,
-CHORDS FACTORY with PAGES, SCREEN, SLOW LFO, BAR LED and REC CS1 SKIP are here as in octabam.
+CHORDS FACTORY with PAGES, SCREEN, SLOW LFO, BAR LED, REC CS1 SKIP, TRACK TRIG MODE, XF CURVE,
+LAZY CHOP with LAZY CHOP TEMPO, LOCK EDIT, ZOOM KEEP, SRC3 KEY and APPLY SCENE are here as in octabam.
 

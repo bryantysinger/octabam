@@ -80,16 +80,20 @@ def _label(m) -> str:
         "busverb": "Bus reverb",
         "blackpyramids-303": "BlackPyramids 303",
         "character-txtr": "Character TXTR",
+        "clyps": "CLYPS",
         "devilish": "dEVILish",
         "dlcopy": "Effect loader (copier)",
         "dlpump": "Effect loader (sender)",
         "direct-jump-kyoti": "Direct jump (Kyoti)",
         "distorx": "DisTorX",
+        "fet76": "FET76",
         "lofi-amf-fix": "Lo-Fi AMF fix",
         "octa303": "OCTA-303",
         "wavecf": "WAVE",
         "plocks-p2": "Page 2 parameter locks",
         "rec-cs1-skip": "Recorder CS1 skip",
+        "part-sram": "Part read from SRAM",
+        "delay-rest": "Delay rest",
         "rec-trig-mute": "Recorder trig mute",
         "rlen-plen": "RLEN PLEN",
         "rnd-name": "Random naming",
@@ -102,6 +106,9 @@ def _label(m) -> str:
         "tuner": "TUNER",
         "stems": "Stem recording",
         "tempo-bus": "TEMPO window",
+        "vca160": "VCA160",
+        "mushrm": "MU-SHRM",
+        "atomizer": "AtoMizer",
     }
     if m.name in names:
         return title_case(names[m.name])
@@ -147,14 +154,26 @@ def who(m) -> tuple[str, str | None, tuple[str, str] | None]:
     return (name, profile, repo)
 
 
+def people(m) -> list[tuple[str, str | None]]:
+    """Everyone credited on a module: the author, then each coauthor, as (name, profile link)."""
+    name, url, _ = who(m)
+    return [(name, url)] + [(n, u) for n, u in m.coauthors]
+
+
+def _link(name: str, url: str | None) -> str:
+    return f"[{name}]({url})" if url else name
+
+
 def _author(m) -> str:
     if m.is_stock:
         return "stock"
     name, url, repo = who(m)
-    text = f"[{name}]({url})" if url else name
+    text = _link(name, url)
     if repo:
         verb = "ported from" if "ported here" in (m.author or "") else "from"
         text += f", {verb} [{repo[0]}]({repo[1]})"
+    if m.coauthors:
+        text += ("; " if repo else ", ") + ", ".join(_link(n, u) for n, u in m.coauthors)
     return text
 
 
@@ -264,8 +283,8 @@ def community_page(mods, book) -> str:
         feats, stock = [], []
         for k in r.modules:
             m = mods.get(k)
-            if m is None:
-                continue
+            if m is None or k in r.hidden:
+                continue                        # a hidden row is part of another feature
             if m.is_stock:
                 stock.append(k)
             elif manual_page.get(m.key, "").startswith("inside.md"):
@@ -284,8 +303,8 @@ def community_page(mods, book) -> str:
             lines += [f"**Build it:** in the [web builder](../web-builder.md), choose `{n}` under Community, "
                       "or from source:", ""]
         else:
-            lines += ["**Build it** from source, as in [Create a Remix](../own-remix.md) (the web builder "
-                      "does not have it yet):", ""]
+            lines += ["**Build it** from source, as in [Create a Remix](../own-remix.md). The web builder "
+                      "offers it from the next release on, if it passes the project's checks then:", ""]
         lines += ["```bash", f"make image REMIX={n} BUILD=1", "```", "",
                   f"Its selection and notes: [{n} on GitHub]({tree}/{n}).", ""]
     lines += ["## Share yours", "",
@@ -298,10 +317,11 @@ def module_page(m, mods, book) -> str:
     """One page per contributed module: the usage fragment (docs/site/usage/<name>.md) when one is written,
     else the manifest's line, then where the module is and its facts."""
     fragment = OUT.parent / pathlib.Path("usage") / f"{m.name}.md"
-    name, url, _ = who(m)
-    byline = html.escape(name)
-    if url:
-        byline = f'<a href="{html.escape(url)}">{byline}</a>'
+    names = []
+    for name, url in people(m):
+        n = html.escape(name)
+        names.append(f'<a href="{html.escape(url)}">{n}</a>' if url else n)
+    byline = ", ".join(names)
     lines = ["---", "not_in_nav: true", "---", "", f"# {_label(m)}", "", f'<p class="byline">By {byline}</p>', ""]
     import gen_manual
     import release
@@ -311,7 +331,13 @@ def module_page(m, mods, book) -> str:
         ins = ", ".join(gen_manual.title(n) for n, _ in book.official if n in book.has.get(m.key, []))
         lines += [f"This feature is in the {v} release ({ins}): see its [manual page](../manual/{target}).", ""]
     else:
-        lines += [f'!!! note "Not in {v}"', f"    This feature is not in any {v} remix.", ""]
+        lines += [f'!!! note "Not in {v}"', f"    This feature is not in any {v} remix."]
+        hosts = sorted(n for n in registry.remix_names()
+                       if registry.is_community(n) and m.key in registry.remix(n).modules)
+        if hosts:
+            links = ", ".join(f"[{n}](../community.md#{n})" for n in hosts)
+            lines += [f"    It is in the community remix{'es' if len(hosts) > 1 else ''} {links}."]
+        lines += [""]
     # Usage that leads with architecture diagrams: prose + path first, LCD
     # shots under ## Screens. Everyone else keeps a hero screen under the title.
     _DIAGRAM_FIRST = frozenset({"void", "resonator", "shatter", "stuttr"})

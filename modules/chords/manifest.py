@@ -27,7 +27,7 @@ generate.py builds chords_unit.s from it, adapter.c and hooks.s.
 import runpy
 from pathlib import Path
 
-from remix.schema import Category, Detour, Gate, Kind, Linked, Module, Poke, Evidence, Level, SymbolRef
+from remix.schema import Category, Claims, Detour, Gate, Kind, Linked, Module, Poke, Evidence, Level, SymbolRef
 
 H = bytes.fromhex
 MIDI_MODES = 0x400A74C0                 # stock's MIDI trig modes: 0, 1, 4 (TRACKS, CHROMATIC, QUICK MUTE)
@@ -37,7 +37,8 @@ def _inc(modules, _remix):
     """remix.inc: whether SCALES answers ch_scale, and the module's number in
     STORE's refusal registry."""
     ids = runpy.run_path(str(Path(__file__).parents[1] / "store/manifest.py"))["CLIENT_IDS"]
-    return f".set HAVE_SCALES, {int('SCALES' in modules)}\n.set CH_CLIENT, {ids['CHORDS FACTORY']}\n"
+    return (f".set HAVE_SCALES, {int('SCALES' in modules)}\n.set CH_CLIENT, {ids['CHORDS FACTORY']}\n"
+            f".set HAVE_SCALE_QUANTIZER, {int('SCALE QUANTIZER' in modules)}\n")
 
 
 MODULE = Module(
@@ -70,8 +71,13 @@ MODULE = Module(
                "the trig LED pass's mode 2: the slots' LEDs in MIDI mode, SLOTS' in audio"),
         Detour(0x40035F92, H("2039460d16f8"), "ch", "ch_box_head",
                "the trig mode box's header for mode 2: the slots holding a chord, n/16, in MIDI mode"),
+        Detour(0x400458B0, H("7001b0b9460d16f066000082"), "ch", "ch_oct_l",
+               "FUNC + LEFT's trig mode test (the CHROMATIC octave): also CHORDS on a WAVE track", pad_to=12),
+        Detour(0x400458E4, H("7001b0b9460d16f0664e"), "ch", "ch_oct_r",
+               "FUNC + RIGHT's trig mode test: also CHORDS on a WAVE track", pad_to=10),
         Detour(0x40044B74, H("4878000a4878003d"), "ch", "ch_box_pic",
-               "the trig mode box's picture for mode 2: the chord last played and the sixteen slots, in MIDI mode",
+               "the trig mode box's picture for mode 2: CHROMATIC's octave column and the chord last played's name "
+               "(GRID RECORDING: the held step's), on a MIDI or WAVE track",
                pad_to=8),
         Detour(0x40044006, H("2039460d16f0"), "ch", "ch_kbd_pass",
                "the trig LED pass's trig mode test: the keyboard while CHORDS' page types notes (FUNC held)"),
@@ -82,7 +88,9 @@ MODULE = Module(
     pokes=(Poke(0x4005872E, H("7003"), H("7004"), "the MIDI trig modes' list has four rows"),),
     symbol_refs=tuple(SymbolRef(a, MIDI_MODES, "ch", "ch_midimodes", "the MIDI trig modes: 0, 1, 2 (CHORDS), 4")
                       for a in (0x40035A24, 0x40051EFC, 0x40051F6C)),
+    claims=Claims(sram=((0x100F859C, 4, "CHORDS FACTORY: MIDI's trig mode is CHORDS, over a power cycle"),)),
     requires=("STORE", "PAGES"),
     gates=(Gate("modules/chords/verify.py", remix_arg=False),
-           Gate("tools/verify/verify_chords.py", venv=True, stage="image")),
+           Gate("tools/verify/verify_chords.py", venv=True, stage="image"),
+           Gate("tools/verify/verify_c_units.py", remix_arg=False)),
 )
