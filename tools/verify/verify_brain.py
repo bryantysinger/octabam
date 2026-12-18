@@ -795,8 +795,13 @@ def main():
                                 "--tree", str(OUT / "tree_menu_usb"), "--out", str(uc)], cwd=ROOT, capture_output=True, text=True)
             if r.returncode:
                 sys.exit(f"verify_brain: stage_card failed:\n{r.stdout[-800:]}{r.stderr[-800:]}")
+            # The cursor opens on APPLY DEFAULTS and skips group headers; the other rows follow
+            # brain.live_table, BRAIN's own settings excepted (brain.c build_set). TRACKS is the
+            # USB group's last row, so other modules' settings sorted before USB move it down.
+            set_rows = [(r.module, s.name) for r, s, _ in brain.live_table(remix, mods) if r.module != "BRAIN"]
+            to_tracks = set_rows.index(("USB", "TRACKS")) + 1
             keys = ([("no", 400), ("proj", 1200)] + [("down", 400)] * 4 + [("right", 800)] + [("down", 400)] * 2 + [("yes", 800)]
-                    + [("down", 300)] * 6 + [("yes", 500)] * 2           # TRACKS: PRE, POST, OFF
+                    + [("down", 300)] * to_tracks + [("yes", 500)] * 2   # TRACKS: PRE, POST, OFF
                     + [("up", 300)] * 3 + [("yes", 500)]                 # MAIN off
                     + [("up", 300)] * 2 + [("yes", 500)]                 # CUE off
                     + [("down", 300), ("yes", 1500)])                    # IN: refused
@@ -1227,9 +1232,10 @@ def main():
                 want_v = next((card_vals[n] for n, s in slot_of.items() if s == slot and n in card_vals), val)
                 off = (0x18 + slot) if slot < 6 else (0x38 + slot - 6)
                 check(f"mode: slot {slot:2d} lane = {lane[off]:3d}  (view {val}, expected {want_v})", lane[off] == want_v)
+            off = (0x18 + skipped) if skipped < 6 else (0x38 + skipped - 6)
             check(f"mode: slot {skipped}, one the view does not list, skipped ({counts['skip_slot']}) and untouched "
-                  f"(lane {lane[0x18 + skipped]}, default {me.params[skipped].default or 0})",
-                  counts["skip_slot"] == 1 and lane[0x18 + skipped] == (me.params[skipped].default or 0))
+                  f"(lane {lane[off]}, default {me.params[skipped].default or 0})",
+                  counts["skip_slot"] == 1 and lane[off] == (me.params[skipped].default or 0))
     print(f"verify_brain: {'ok' if not fails else 'FAILED'} ({fails} failure(s)) -- {OUT}")
     return 1 if fails else 0
 

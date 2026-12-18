@@ -420,6 +420,45 @@ def sc_slic(r):
     r.check(p.long(r.ST) == 0 and n == 10 and s[0][0] == s0(p) and mono(s) and s[-1][1] == p.long(FLEX1 + 304),
             f"YES: 10 slices, entry 0 moved out ({n})")
     p.press("stop", settle=300)
+    # SLIC on with STRT != 0 (slice 6) and LEN = 1 (2 slices): TRIG 1 -> TRIG 2..5 must keep playing,
+    # red-trig audition must play the chosen slice, resume + cut must keep playing, and YES must restore STRT & LEN.
+    p.press("no", settle=200); p.press("no", settle=200)
+    p.press("pg_playback", settle=300)
+    p.proc.command("knob 0x31 10", "ok"); p.run(200)
+    p.proc.command("knob 0x32 1", "ok"); p.run(200)
+    orig_strt, orig_len = p.peek(0x80000811, 1)[0], p.peek(0x80000812, 1)[0]
+    r.check(orig_strt == 10 and orig_len == 1, f"SLIC on setup: STRT={orig_strt} (slice 6), LEN={orig_len} (2 slices)")
+    r.editor(); r.arm()
+    r.tap("trig1", 200)
+    act1, sl1 = p.peek(VOICES, 1)[0], struct.unpack("b", p.peek(VOICES + 32, 1))[0]
+    r.check(act1 != 0 and sl1 == 0, f"STRT!=0 TRIG 1 plays entry 0 (act={act1}, voice->slice={sl1})")
+    r.tap("trig2", 200)
+    act2 = p.peek(VOICES, 1)[0]
+    r.check(act2 != 0 and p.long(r.NXT) == 2, f"STRT!=0 TRIG 2 keeps playing (act={act2}, nxt={p.long(r.NXT)})")
+    for k in (3, 4, 5):
+        r.tap(f"trig{k}", 200)
+    r.check(p.peek(VOICES, 1)[0] != 0 and p.long(r.NXT) == 5, f"STRT!=0 TRIG 3..5 keep playing (nxt={p.long(r.NXT)})")
+    _, s_mid = r.slices()
+    a2, b2 = s_mid[2][:2]
+    r.tap("trig2", 60)
+    aud_pos = p.long(VOICES + 68)
+    r.check(p.long(r.sym("lc_aud")) == 1 and a2 <= aud_pos < b2,
+            f"STRT!=0 red TRIG 2 auditions slice 2 ({a2}..{b2}: pos={aud_pos})")
+    r.tap("trig6", 120)                          # resume from slice 5
+    r.tap("trig6", 150)                          # cut slice 6
+    act6 = p.peek(VOICES, 1)[0]
+    r.tap("trig7", 150)                          # cut slice 7
+    r.check(act6 != 0 and p.peek(VOICES, 1)[0] != 0 and p.long(r.NXT) == 7,
+            f"STRT!=0 resume + cuts keep playing (act6={act6}, act7={p.peek(VOICES, 1)[0]}, nxt={p.long(r.NXT)})")
+    p.press("yes", settle=400)
+    n, s = r.slices()
+    cur_strt, cur_len = p.peek(0x80000811, 1)[0], p.peek(0x80000812, 1)[0]
+    base_strt = struct.unpack(">H", p.peek(0x80000A52, 2))[0]
+    base_len = struct.unpack(">H", p.peek(0x80000A54, 2))[0]
+    r.check(p.long(r.ST) == 0 and n == 7 and mono(s) and s[-1][1] == p.long(FLEX1 + 304),
+            f"STRT!=0 YES writes 7 slices ({n})")
+    r.check(cur_strt == orig_strt and base_strt == (orig_strt << 8) and cur_len == orig_len and base_len == (orig_len << 8),
+            f"YES restores live+base STRT/LEN ({cur_strt}/{base_strt:#x}, {cur_len}/{base_len:#x} vs {orig_strt}/{orig_len})")
 
 
 def wav_left_of(name):
@@ -885,6 +924,35 @@ def sc_lockedit(r):
     p.key("trig3", True); p.run(150); p.press("bank", settle=500)
     r.check(p.long(0x460E5E5C) == 1 and p.long(0x400CEB3C) == 0, f"no STRT lock: the Part's STRT (0), slice 1 ({p.long(0x400CEB3C)})")
     p.key("trig3", False); p.run(300)
+    # Pages 2-4 regression: HELD_PAGE (0x460d174c) is u32 (0x10/0x20/0x30), not u16.
+    # Also test jumping to a second step while AED is already open (AED_WIN != 0).
+    p.poke(part + 0x1DA + 6 * 1 + 1, b"\x01")       # T1 FLEX SETUP SLIC ON
+    p.poke(trk + 0x59 + 2 * 32 + 1, bytes([0]))     # Page 1 step 3: STRT 0 -> slice 1 (idx 0)
+    p.poke(trk + 0x59 + 18 * 32 + 1, bytes([4]))    # Page 2 step 3 (idx 18): STRT 4 -> slice 3 (idx 2)
+    p.poke(trk + 0x59 + 50 * 32 + 1, bytes([6]))    # Page 4 step 3 (idx 50): STRT 6 -> slice 4 (idx 3)
+    p.poke(trk + 0x78 + 18 * 32, bytes([1]))        # Page 2 step 3 sample lock: FLEX slot 2
+    p.poke(trk + 0x78 + 50 * 32, bytes([1]))        # Page 4 step 3 sample lock: FLEX slot 2
+    for _ in range(4):
+        p.press("no", settle=200)
+    p.key("trig3", True); p.run(150)
+    p.poke(0x460D174C, (16).to_bytes(4, "big"))     # HELD_PAGE = 16 (Page 2)
+    p.press("bank", settle=500)
+    r.check(p.long(0x460E5E5C) == 1 and p.long(0x400CEB3C) == 2,
+            f"Page 2 step 3 (HELD_PAGE=16, STRT 4 vs Page 1 STRT 0): slice 3 selected ({p.long(0x400CEB3C)})")
+    p.key("trig3", False); p.run(300)
+    p.key("trig3", True); p.run(150)
+    p.poke(0x460D174C, (48).to_bytes(4, "big"))     # HELD_PAGE = 48 (Page 4), AED STILL OPEN
+    p.press("bank", settle=500)
+    r.check(p.long(0x460E5E5C) == 1 and p.long(0x400CEB3C) == 3,
+            f"Page 4 step 3 while AED already open (HELD_PAGE=48, STRT 6): slice 4 selected ({p.long(0x400CEB3C)})")
+    p.key("trig3", False); p.run(300)
+    p.poke(0x460D174C, (0).to_bytes(4, "big"))
+    p.poke(part + 0x1DA + 6 * 1 + 1, b"\x00")
+    p.poke(trk + 0x59 + 2 * 32 + 1, b"\xff")
+    p.poke(trk + 0x59 + 18 * 32 + 1, b"\xff")
+    p.poke(trk + 0x59 + 50 * 32 + 1, b"\xff")
+    p.poke(trk + 0x78 + 18 * 32, b"\xff")
+    p.poke(trk + 0x78 + 50 * 32, b"\xff")
 
 
 def sc_aedview(r):
@@ -935,6 +1003,22 @@ def sc_aedtracks(r):
     r.check(all(z3[k][0] == z1[k][0] for k in views), f"back on T1: every page still has its zoom ({z3})")
     r.check(all(z3[k][1] == z1[k][1] for k in views if z1[k][1] >= -10 * z1[k][0]),
             "back on T1: each page's place in time kept (when it was inside the sample)")
+    # sliced tracks hit 0x40071b10 on SLICE (not 0x40071b38): verify SLICE keeps zoom across sliced T1 <-> T2
+    for rec in (FLEX1, STATIC1):
+        L = p.long(rec + 304)
+        for k in range(4):
+            p.poke(rec + 312 + 12 * k, struct.pack(">IIi", k * L // 4, (k + 1) * L // 4, -1))
+        p.poke(rec + 1092, (4).to_bytes(4, "big"))
+    p.press("pg_amp", settle=400)
+    for _ in range(3):
+        p.proc.command("knob 0x35 4", "ok"); p.run(150)
+    z_sl = rd(0x400CEB14)[0]
+    p.press("t2", settle=600)
+    z_sl_t2 = rd(0x400CEB14)[0]
+    p.press("t1", settle=600)
+    z_sl_t1 = rd(0x400CEB14)[0]
+    r.check(z_sl != fit["SLICE"][0] and z_sl_t2 == z_sl and z_sl_t1 == z_sl,
+            f"sliced samples: SLICE kept zoom across T1 -> T2 -> T1 ({z_sl} -> {z_sl_t2} -> {z_sl_t1})")
 
 
 def sc_lock(r):
@@ -950,6 +1034,16 @@ def sc_lock(r):
     r.check(p.long(EDITOR_KIND) == 1 and p.long(EDITOR_SLOT) == 1, f"[TRIG 3]+[BANK]: the editor on FLEX slot 2 ({p.long(EDITOR_KIND)}/{p.long(EDITOR_SLOT)})")
     r.check(p.peek(0x460D174A, 2) == b"\0\0" and p.peek(t1 + 7, 1)[0] & 4, "the trig released and step 3 keeps its trig")
     r.check(p.long(0x460D175C) == p.long(0x460E5E4C) != 0, "the editor is the top window: no popup over it")
+    # 2-trig hold while editor is open: trig 3's hold clears only bit 2 of 0x460d1a9e, keeping trig 5's bit 4 intact
+    p.key("trig3", True); p.run(200)
+    p.key("trig5", True); p.run(200)
+    flags = int.from_bytes(p.peek(0x460D1A9E, 2), "big")
+    p.key("trig5", False); p.run(150)
+    step5_after = bool(p.peek(t1 + 7, 1)[0] & 16)
+    p.press("trig5", settle=150)              # restore step 5's trig for the unlocked check below
+    p.key("trig3", False); p.run(200)
+    r.check((flags & 4) == 0 and (flags & 16) != 0 and not step5_after and bool(p.peek(t1 + 7, 1)[0] & 4),
+            f"2-trig hold with editor open: trig 3 hold cleared only its bit (flags={flags:#x}), trig 5 still toggled on release, step 3 kept")
     if r.LC:                                  # LAZY CHOP on the locked slot
         p.press("pg_amp", settle=400); r.arm()
         r.check(p.long(r.sym("lc_rec")) == FLEX1 + 1096 and p.long(r.ST) == 1, "LAZY CHOP arms on FLEX slot 2")

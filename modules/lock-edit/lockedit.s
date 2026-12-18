@@ -50,11 +50,11 @@
         .equ    TRIG_RELEASE_FLAGS, 0x460d1a9e  | u16, bit per trig: release toggles that step
         .equ    GRID_REC,   0x460d1736
         .equ    HELD_TRIGS, 0x460d174a     | u16, a bit a trig key
-        .equ    HELD_PAGE,  0x460d174c     | u16, the step page's first step
+        .equ    HELD_PAGE,  0x460d174c     | u32, the step page's first step (0, 16, 32, 48)
         .equ    MIDI_TRACK, 0x80000012
         .equ    BANK_BLOB,  0x46c82456     | the bank's RAM blob
         .equ    CUR_PART,   0x100b14cf
-        .equ    CUR_PTN,    0x80000004
+        .equ    CUR_PTN,    0x100b14d0     | currently edited pattern (stock p-lock 0x4004f712)
 le_bank:
         tst.l   (GRID_REC).l
         beq     8f
@@ -69,8 +69,7 @@ le_bank:
         ff1.l   %d0                     | the first held trig from the top bit
         moveq   #31,%d2
         sub.l   %d0,%d2                 | its key 0-15
-        moveq   #0,%d0
-        move.w  (HELD_PAGE).l,%d0
+        move.l  (HELD_PAGE).l,%d0
         add.l   %d0,%d2                 | d2 = the step, 0-63
         moveq   #0,%d3
         move.b  (CUR_TRACK).l,%d3
@@ -303,18 +302,25 @@ le_view:
         .equ    PART_VALS,  0x2a            | a Part's machine values (file 0x33, RAM = file - 9)
         .equ    PART_SETUP, 0x1da           | a Part's machine SETUP (file 0x1e3)
 
-| grid TRIG hold (key, event): with the editor up (opened by [TRIG]+[BANK] on
-| a held trig) the hold's lock popup would shut it, so the hold is dropped.
-| Stock's hold (0x400587d4) clears 0x460d1a9e first: the bit for this trig is
-| what makes its RELEASE toggle the step's trig off. A re-hold to audition
-| after [TRIG]+[BANK] must do the same clear, or the audition's release deletes
-| the step. Measured under the port (17 Nov 2026): 0x460d1a9e = 4 on a re-hold
-| with no clear, step 3 lost on release; 0 and step kept with it. Poking the
-| bookkeeping flag 0x460d173a does not help; the release reads 0x460d1a9e.
+| grid TRIG hold (key, event): in grid recording with the editor up (whether
+| opened by [TRIG]+[BANK], [TRACK]+[BANK] or [AED]) the hold's lock popup
+| would shut it, so the hold is dropped. Stock's hold (0x400587d4) clears the
+| release-toggle flags first: a trig's bit in 0x460d1a9e is what makes its
+| RELEASE toggle the step's trig off. Clear only this held key's bit (leaving
+| any other held trig's bit intact), so a re-hold to audition does not delete
+| the step on release without wiping another trig held at the same time.
 le_trighold:
+        tst.l   (GRID_REC).l
+        beq     1f
         tst.l   (AED_WIN).l
         beq     1f
-        clr.w   (TRIG_RELEASE_FLAGS).l
+        move.l  4(%sp),%d1              | key 0..15
+        moveq   #1,%d0
+        lsl.l   %d1,%d0
+        not.l   %d0
+        move.w  (TRIG_RELEASE_FLAGS).l,%d1
+        and.l   %d1,%d0
+        move.w  %d0,(TRIG_RELEASE_FLAGS).l
         rts
 1:      jmp     (F_TRIGKEY).l
 
