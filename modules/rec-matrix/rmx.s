@@ -760,11 +760,11 @@ rmx_pass:
 
 | 0x400068f0, a "jmp" detour in the write path's prologue (every recorder,
 | both halves, every frame, recording or not): counts the calls, the clock
-| rmx_select measures gaps with. Replays `mvzb 0x100b14cf,d0`.
+| rmx_select measures gaps with. Replays stock's Part load from SRAM (0x80000003), as PART SRAM does.
         .global rmx_tick
 rmx_tick:
         addq.l  #1,rmx_calls
-        mvz.b   (0x100b14cf).l,%d0
+        mvz.b   (0x80000003).l,%d0
         jmp     (0x400068f6).l
 
 | 0x4002fc00, a "jsr" detour: RECORDING SETUP 1's push of the stock SRC3
