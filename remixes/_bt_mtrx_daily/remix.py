@@ -1,7 +1,7 @@
 """_bt_mtrx_daily -- _bt_daily plus REC MATRIX, on main merged with rec-matrix.
 
 octabam core + REC MATRIX + REC CS1 SKIP, USB 4 in (ABCD) / 4 out (MAIN CUE),
-SCREEN, LOAD METER, FRAME GUARD, REMOTE. Effects: VIBRATO, LOFI2, TUNED COMB,
+SCREEN, LOAD METER, FRAME GUARD, REMOTE. Effects: VIBRATO, TREMOLO, LOFI2, TUNED COMB,
 EQUALIZER, PHASER on FX1; all of them plus DELAY and DARK REV on FX2.
 """
 
@@ -14,13 +14,13 @@ CORE = ("XF CURVE", "BRAIN", "STORE", "KITS", "MIDI SCENES", "SCENES P2", "PLOCK
         "SCALE QUANTIZER", "TUNER", "DIRECT_JUMP_KYOTI", "RELOAD_FROM_PROJECT", "RLEN PLEN",
         "ATA WRITE GUARD",
         "LOAD METER", "FRAME GUARD", "DELAY REST", "REMOTE")
-FX1 = ("VIBRATO", "LOFI2", "TUNED COMB", "EQUALIZER", "PHASER")
+FX1 = ("VIBRATO", "TREMOLO", "LOFI2", "TUNED COMB", "EQUALIZER", "PHASER")
 FX2_ONLY = ("DELAY", "DARK REV")
 
 REMIX = Remix(
     name="_bt_mtrx_daily",
     family="mods",
-    doc="_bt_daily plus REC MATRIX; effects VIBRATO, LOFI2, TUNED COMB, EQUALIZER, PHASER, DELAY, DARK REV.",
+    doc="_bt_daily plus REC MATRIX; effects VIBRATO, TREMOLO, LOFI2, TUNED COMB, EQUALIZER, PHASER, DELAY, DARK REV.",
     modules=CORE + ("REC MATRIX", "REC CS1 SKIP", "SCREEN") + FX1 + FX2_ONLY,
     fx1=FX1,
     fallback="NONE",
