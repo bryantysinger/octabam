@@ -337,9 +337,11 @@ than the binary.
 | `modules/<name>/README.md`, or a manifest edit to display fields only (`doc`, `evidence`, `author`, `author_url`, `category`, docstrings) | `verify_docs` |
 | `remixes/<name>/remix.py` (or `remixes/test/...`) | `make check` and `make accept` for that remix; an edit to `doc`, `evidence` or a docstring only, or a README alone, reaches `verify_docs`; a removed remix the selftest and `verify_docs` |
 | the build (`build_bus.py`, `cycle_count.py`, `dsp/`) or anything it imports | `scripts/refhash.sh check`, `make identity`, `make test-acceptance`, `make check-shared` for the cover |
-| a gate of the shared half | `make check-shared` for the cover |
+| `tools/remix/selftest.py` | the registry selftest once, included in any shared check already selected |
+| another gate of the shared half | `make check-shared` for the cover |
 | a gate of the per-remix half | `make check-remix` for the cover |
-| a manifest gate | `remix_arg=False` or `once=True`: the shared half scoped to its owners; otherwise the per-remix half of its owners' remixes |
+| a manifest gate, or a helper under `tools/verify/` that only gates use | that gate's own jobs alone, on its owners' remixes: `remix_arg=False` or `once=True` in the shared half (`SHARED_PART=modules MODULE_GATES_ONLY=<script>`), otherwise the per-remix gate jobs that run it (`check_shards --gates <script>`), without the remix's floor or the rest of the shared half. A module's own gate script that imports the file joins it. A gate carried only by test remixes runs on a test remix that installs it. |
+| a manifest gate that something else depends on (a recipe script, the runner, a file outside `tools/verify/` such as `ot_fresh.py`, or a module file other than a gate) | `remix_arg=False` or `once=True`: the shared half scoped to its owners; otherwise the per-remix half of its owners' remixes |
 | the acceptance runner, the stress generator, `pressure.py` | `make test-acceptance`, the cover, `make accept` on the cover |
 | `tools/harness/dsp_host/`, `tools/patches/`, `scripts/setup.sh`, `scripts/vendor.sh` | `make ci-dsp`, then the cover (rebuild the toolchain first) |
 | `tools/emu/ot_emu/` | `make ci-emu`, `make emu-cf`, the cover's per-remix half |
@@ -478,6 +480,17 @@ The build's memo, `out/cache/` (`tools/remix/pack.py`), is carried the same way:
 `build-memo-@<run id>` entry before it builds and saves its own after, and every unit restores this run's entry before it
 builds its remix. An entry is keyed by the sha256 of its whole input, so a stale one is never hit; cold, the packer is most
 of an octabam build (about 150 s cold, 20 s warm). An entry no plan has read for 14 days is dropped.
+
+The submodules and the vendored pins (`scripts/vendor.sh`) come from one git mirror, `.git/octabam-pins`
+(`scripts/git_pins.py`, `.github/actions/submodules`): a bare repository per upstream holding each pinned commit at
+depth 1. Its actions-cache key is the pin set, every upstream URL and commit, so a changed pin or URL is a new key. On a
+miss the newest older mirror is restored and only the pins it lacks are fetched, one `git fetch` per upstream, each
+attempt under 90 s and retried up to five times with backoff. `classify` fills and saves the mirror, so the run's other
+jobs restore it and fetch nothing. Each job checks its submodules out from the mirror over `file://` into its own
+`.git/modules/<name>`, with the upstream as origin, and `git_pins.py` checks each against its gitlink. A PR's cache entry
+is visible to that PR's runs only, so no PR writes a mirror main restores. `git_pins.py` refuses a pinned tree holding a
+`.syx` file, an Elektron SysEx message, an OS container or a stock image `scripts/fetch-os.sh` pins, so no firmware can
+reach the cache.
 
 The units that read `OT_PROJECT` get a project: `tools/hw/ot_fresh.py` boots the port and creates one with the panel script
 (100 s locally, 255 s in CI) in the plan job, once per remix with such a unit, and keeps it in

@@ -199,6 +199,7 @@ import argparse
 import os
 import pathlib
 import shutil
+import tempfile
 import struct
 import subprocess
 import sys
@@ -212,7 +213,7 @@ from remix import registry  # noqa: E402
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 EMU = ROOT / "out/emu/ot_emu"
 PY = ROOT / ".venv/bin/python3"
-OUT = ROOT / "out/kitsverify"
+OUT = pathlib.Path(os.environ.get("KITS_VERIFY_OUT", str(ROOT / "out/kitsverify")))
 BLOB, BSTRIDE, PSTRIDE, PARTSZ = 0x400e21e0, 0x9b340, 0x8ed8, 0x18b2
 WORK, SAVED, PNAMES, PBYTE = 0x8ed80, 0x9504a, 0x9b316, 0x8e57
 REC, O_ASSIGN, O_VALID, O_RESID, O_LIB = 6338, 64, 320, 352, 416
@@ -233,6 +234,8 @@ FAST = [(a + i, v) for a in TEMPO24 for i, v in enumerate((0, 0, 5760 >> 8, 5760
 LOCK_IDX = 0x015                          # a lock-table index: scene A, track 1, flat 21
 EMAGIC, EVERSION, EHDR, NEDIT = 0x4b544544, 1, 16, 64   # kitsedit.work: the edit pool's file
 CLAMP_OFF = 0x126                         # a Part's track-1 FX1 page-1 slot 0 (docs/firmware/PARAM_PAGES.md)
+P1_LO, P1_HI = 0x11a, 0x11a + 8 * 24      # a Part's LFO/AMP/FX1/FX2 page-1 bytes, the audio tracks (PARAM_PAGES.md 5b)
+P2_LO, P2_HI = 0x2f2, 0x2f2 + 8 * 30      # their page-2 bytes
 EDIT_OFF, EDIT_VAL = 0x10, 0x08           # a Part byte (scene A, 0-15) set to EDIT_VAL + slot: an edit no Kit holds, in range (KITS clamps)
 FIXTURE_OFF, FIXTURE_LEVEL = 0x12, 0x55   # a byte of Part 1 in the staged copy (stage): track 1's level, not a default
 NEWKNOB = (5, 11)                        # knob A turns on patterns 2 and 3 of the panel-made project
@@ -455,7 +458,9 @@ def main():
         # reads the engine failed (sambanks/octabam#1125). The copy loads on bank 3 whatever the project saved.
         pw = d / "project.work"
         if pw.is_file():
-            pw.write_bytes(ot_fresh.stamp_settings(pw.read_bytes(), {"BANK": BANK}))
+            # MIDI scenarios require the same receiver setup as ot_fresh's
+            # standard gate project; never inherit a user's disabled inputs.
+            pw.write_bytes(ot_fresh.stamp_settings(pw.read_bytes(), {"BANK": BANK, **ot_fresh.STAMP}))
         # The migration gives a pattern its Part's Kit only when stock's content test (HASCONT) finds content; a
         # generated project's patterns are empty, so bank 3's ASSIGN stayed 0xff (#1125). A trig on track 1 step 1
         # of patterns 1-13: content, and nothing the scenarios read. Patterns 14-16 stay empty: fright's
@@ -884,6 +889,31 @@ def main():
         for f in ("blank_st.bin", "blank_cs1.bin", "blank_cur.bin", "blank.txt"):
             (OUT / f).unlink(missing_ok=True)
         defer("blank", (), blankboot_run)
+
+    def bank_log(card):
+        files = emu_card.extract_image(card.read_bytes())
+        return "\n".join(v.decode("latin1") for k, v in files.items() if k.upper().startswith("LOG "))
+
+    def check_bank_logger(name):
+        # A clean project can boot without a single warning or error. In
+        # that case prove the logger catches a real refusal on a copy.
+        with tempfile.TemporaryDirectory(dir=OUT) as tmp:
+            work = pathlib.Path(tmp)
+            tree = work / "tree"
+            emu_card.extract_image((OUT / "newsave.img").read_bytes(), tree)
+            bank = tree / "OCTABAM" / name / "bank16.work"
+            data = bytearray(bank.read_bytes())
+            data[-1] ^= 1
+            bank.write_bytes(data)
+            card, after = work / "bad.img", work / "after.img"
+            card.write_bytes(emu_card.build_image(str(tree)))
+            script = work / "boot.script"
+            script.write_text("1900 quit\n")
+            run([EMU, "--image", image, "--card", card, "--set", "OCTABAM", "--project", name,
+                 "--load-ms", "90000", "--mkii", "--live-script", script, "--card-out", after],
+                OUT / "newboot-bad-checksum.txt")
+            check("newboot: the firmware logs a damaged bank 16 on a separate copy",
+                  any("bank16.work" in line and "WRONG CHECKSUM" in line for line in bank_log(after).splitlines()))
 
     def newboot_run():
         files = emu_card.extract_image((OUT / "newsave.img").read_bytes())
@@ -1578,10 +1608,11 @@ def main():
               f"holding ({bad})", len(banks) == 32 and not bad)
         joined("newboot")
         clean("newboot")
-        log = next((v for k, v in emu_card.extract_image((OUT / "newboot.img").read_bytes()).items()
-                    if k.upper().startswith("LOG")), b"").decode("latin1")
+        log = bank_log(OUT / "newboot.img")
+        if not log:
+            check_bank_logger(name)
         rej = [l for l in log.splitlines() if "bank file" in l or "PARSE ERROR" in l or "WRONG CHECKSUM" in l]
-        check(f"newboot: a cold boot of that card loads '{name}', no bank file refused ({rej[:2]})", log and not rej)
+        check(f"newboot: a cold boot of that card loads '{name}', no bank file refused ({rej[:2]})", not rej)
         im, w = img("newboot"), img("newsave")
         sl, held, eng = follows("newboot", (1,), (2,))
         check(f"newboot: the assignments and Kits 3 and 6 as saved; playing, PTN 2: slot {sl[0] + 1} holds Kit 3 "
@@ -1611,10 +1642,24 @@ def main():
         im = img("import")
         ref, asg = v3_reference([f.read_bytes() for f in v3])
         occ = {k: v for k, v in ref.items() if v}
-        bad = [k for k, (name, pay) in occ.items()
-               if kit(im, k) != pay or im[O_LIB + k * REC:O_LIB + k * REC + 8].split(b"\0")[0] != name
-               or not im[O_VALID + k // 8] >> (k % 8) & 1]
-        check(f"import: {len(occ)} occupied Kits, name and Part as her files give them ({bad[:5]})", occ and not bad)
+
+        # lib_clamp puts every imported Kit through stock's Part validator. Her FX ids are her image's:
+        # where the remix gives one of them to an effect with smaller counts (acidtrack: 0x06 is DISTORX),
+        # the validator lowers that page byte to the count's top. Only page bytes move, and only down.
+        def clamped(got, pay):
+            d = [i for i in range(len(pay)) if got[i] != pay[i]]
+            return d and all((P1_LO <= i < P1_HI or P2_LO <= i < P2_HI) and got[i] < pay[i] for i in d), len(d)
+
+        bad, nclamp = [], 0
+        for k, (name, pay) in occ.items():
+            got = kit(im, k)
+            moved, n = clamped(got, pay) if got != pay else (True, 0)
+            nclamp += n if moved else 0
+            if not moved or im[O_LIB + k * REC:O_LIB + k * REC + 8].split(b"\0")[0] != name \
+                    or not im[O_VALID + k // 8] >> (k % 8) & 1:
+                bad.append(k)
+        check(f"import: {len(occ)} occupied Kits, name and Part as her files give them, page bytes clamped by "
+              f"the validator ({nclamp}) ({bad[:5]})", occ and not bad)
         check("import: ASSIGN from her newest manifest", list(im[O_ASSIGN:O_ASSIGN + 256]) == asg)
         files = emu_card.extract_image((OUT / "import.img").read_bytes())
         check("import: kits.work written, her files left in place",

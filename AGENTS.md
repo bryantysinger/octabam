@@ -233,6 +233,7 @@ moment it costs real work, and add its line here.
 - [The memory word-count fixture can race reach and shard snapshots](docs/contributing/TRAPS.md#trap-word-fixture) — ignore its scratch path so it is not planned or copied as a real remix.
 - [Replacing a stock routine can halt every other caller](docs/contributing/TRAPS.md#trap-stock-callee) — diff the routine and its callers with `tools/build/where.py`.
 - [`{byte 21, fn}` on the engine queue runs fn on the sys task](docs/contributing/TRAPS.md#trap-job21) — the task that handles the keys; a long job needs a type of its own at the engine's receive.
+- [An audio change can be consumed before its Part is ready](docs/contributing/TRAPS.md#trap-part-switch) — publish the change flags after both the bank and Part. `verify_part_switch_fix` interrupts the switch before the bank write.
 - [A gate at the step handler is a step early](docs/contributing/TRAPS.md#trap-step-ahead) — the first trig at PLAY was computed before PLAY; gate at the arm `0x40005ff0`.
 - [A forked port shares its DSP memory with its siblings](docs/contributing/TRAPS.md#trap-fork-shm) — `unshareRanges`; new shared maps need the same.
 - [The port ran under Rosetta and nothing said so](docs/contributing/TRAPS.md#trap-rosetta) — `file out/emu/ot_emu` is the check.
@@ -285,6 +286,7 @@ moment it costs real work, and add its line here.
 - [PLAYBACK slot A depends on the machine](docs/contributing/TRAPS.md#trap-pitch-destination): THRU has INAB where FLEX has PTCH; resolve the parameter before offering pitch controls.
 
 - [Cancelling a stock soft timer from its own callback drops every other pending timer](docs/contributing/TRAPS.md#trap-timer-callback) — `UNTIMER` clears the node's next pointer the tick dispatcher reads afterwards, so the list head becomes 0; in a callback clear the slot's callback field (`+8`) only. `no_untimer_in_callback` gates MORPH.
+- [A callback that frees its own timer slot first gives it to the next TIMER](docs/contributing/TRAPS.md#trap-timer-slot-reuse) — the dispatcher then drops every timer in front of the slot's new place; BRAIN's menus stopped redrawing until a power cycle. Clear the callback field as the callback's last step.
 - [The port plays silence until a crossfader message arrives](docs/contributing/TRAPS.md#trap-port-xfader) — the gain table `0x80003c60` is zero until CC 48 or a `pot`; send one before any audio check.
 - [A MIDI start sent 0.1 s after a program change did not start the sequencer](docs/contributing/TRAPS.md#trap-start-after-pc) — wait 3 s and require `0x800065b8` byte 3 = 1 before measuring.
 - [`wait_running` returns before the loaded project's own state has arrived](docs/contributing/TRAPS.md#trap-load-settle) — wait for the BUS channel and a stored value to read as the new project's before sending.

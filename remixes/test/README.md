@@ -38,7 +38,8 @@ Each carries one module, or one combination, for that module's gates: `make chec
 | [`chords-alone`](chords-alone/README.md) | CHORDS FACTORY without SCALES, on the 14 stock effects: the atelier alone on SRC, chords played as written (no scale). |
 | [`clyps`](clyps/README.md) | stock effects with CLYPS: load any pattern's sequence for one track while the pattern plays. |
 | [`clyps-bp`](clyps-bp/README.md) | CLYPS beside BLACKPYRAMIDS_303 with the stock effects, SPRING REV given up: one BLKPYRAMD per DSP core on CLYPS' loads too. |
-| [`clyps-machines`](clyps-machines/README.md) | CLYPS beside OCTA303, WAVE CF and CX OSC with the stock effects: a load with its sound that would take a Part past two machines (MAX 2 MACHINES) or past CX OSC's limit (CX OSC: 6 MAX) is refused whole. |
+| [`clyps-machines`](clyps-machines/README.md) | CLYPS beside OCTA303, WAVE CF and CX OSC with the stock effects: a load with its sound that would take a Part past a machine's limit is refused whole with MACHINE LIMIT, the machines' own answer. |
+| [`clyps-sawww`](clyps-sawww/README.md) | CLYPS beside SAWWW with the stock effects but DJ EQ and LO-FI: a load with its sound that would take a Part past SAWWW's limit is refused whole with SAWWW's own message (MAX 2 MACHINES). |
 | [`copy-project`](copy-project/README.md) | stock effects with COPY PROJECT: duplicate a project on the card without loading it. |
 | [`cxosc`](cxosc/README.md) | CX OSC (machine list, no marker): PLAYBACK PTCH RATO INDX FINE FOLD MIX; SETUP CAR MOD DEC SYMM FDBK PWM; stock FX. |
 | [`delay-pingpong`](delay-pingpong/README.md) | DELAY with X as a cross-feed knob, alone. |
@@ -83,9 +84,12 @@ Each carries one module, or one combination, for that module's gates: `make chec
 | [`kyoti-mute-sidechain`](kyoti-mute-sidechain/README.md) | stock effects with MUTE_MODES and SIDECHAIN_COMPRESSOR together: a muted KEY track keeps feeding the compressor (SC_KEY). |
 | [`lazy-chop`](lazy-chop/README.md) | stock effects with LAZY CHOP (tap TRIG 1..16 to slice a take) and BUFFER SAVER. |
 | [`lock-edit`](lock-edit/README.md) | stock effects with LOCK EDIT ([TRIG]+[BANK] in grid recording opens the audio editor on the step's sample and slice). |
+| [`locks-neighbor-link`](locks-neighbor-link/README.md) | LOCKS playable audio parameter snapshots and NEIGHBOR LINK, with KITS and all stock effects. |
 | [`lofi-amf-fix`](lofi-amf-fix/README.md) | Reference minimal build: the LO-FI AMF mpysu->mpyuu fix, alone. |
 | [`lofi2`](lofi2/README.md) | LOFI2 beside the stock effects (all but PLATE REV and SPRING REV, whose words it takes). |
 | [`machines`](machines/README.md) | DRUMMER and ANALOG BD in one image: MACHINES gives the track's machine list seven rows, DRUMMER on row 5 and ANALOG BD on row 6, and the list scrolls. |
+| [`masterless-pickup`](masterless-pickup/README.md) | BRAIN, STORE, and MASTERLESS PICKUP (8 independent Pickup loops). |
+| [`microtuning`](microtuning/README.md) | MICROTUNING (Just Intonation, 7-limit harmonic, Pythagorean, Maqam Rast/Bayati, Bohlen-Pierce, Carlos Alpha in BRAIN > SETTINGS) with BRAIN, STORE and the stock effects. |
 | [`midi-follow`](midi-follow/README.md) | Per-track RFOL source selection on MIDI NOTE SETUP; Part-owned bass following. |
 | [`midi-follow-events`](midi-follow-events/README.md) | MIDI Follow with EUCLID and PLOCKS P2 sharing EVENTS notifications. |
 | [`midi-loopback`](midi-loopback/README.md) | Stock effects plus the Part-scoped per-track MIDI loopback routing. |
@@ -107,6 +111,8 @@ Each carries one module, or one combination, for that module's gates: `make chec
 | [`pattern-mute-modes`](pattern-mute-modes/README.md) | smoke: PATTERN MUTE and MUTE_MODES together, stock effects |
 | [`persistent-buffers`](persistent-buffers/README.md) | Recorder buffers BUFFERS/REC1.wav..REC8.wav under the project on SAVE / LOAD. |
 | [`pext-probe`](pext-probe/README.md) | PEXT PROBE on FX1 and USB audio out (TRACKS) beside the stock effects (all but EQUALIZER, whose id it takes, and PLATE REV and SPRING REV, whose words it takes). |
+| [`pickup-window`](pickup-window/README.md) | PICKUP WINDOW (live 18-step DIV + [FUNC] even snap + SHFT 0..127 window scanner on Pickup SRC). |
+| [`pickup-xfade`](pickup-xfade/README.md) | stock effects with PICKUP XFADE: seamless loop-boundary and overdub crossfades on Pickup Machines. |
 | [`plocks-p2`](plocks-p2/README.md) | Page-2 parameter locks (PLOCKS P2) and page-2 scene locks (SCENES P2), stock effects. |
 | [`quantize-live-rec-toggle`](quantize-live-rec-toggle/README.md) | stock effects with QUANTIZE_LIVE_REC_TOGGLE: QUANTIZE LIVE REC from [REC] + [PLAY]. |
 | [`rec-cs1-skip`](rec-cs1-skip/README.md) | stock effects with REC CS1 SKIP: the recorder's control-record update without its redundant CS1 writes. |
@@ -148,6 +154,7 @@ Each carries one module, or one combination, for that module's gates: `make chec
 | [`trackpatterns`](trackpatterns/README.md) | TRACK PATTERNS with the stock effects: hold TRACK + PATTERN + TRIG for a pattern per track. |
 | [`trackpatterns-core`](trackpatterns-core/README.md) | TRACK PATTERNS on the core modules (KITS, DIRECT_JUMP_KYOTI and the other core modules). |
 | [`transient`](transient/README.md) | TRANSIENT beside the stock effects (all but PLATE REV, whose words it takes). |
+| [`tremolo`](tremolo/README.md) | TREMOLO on FX1 and FX2 beside the stock effects (all but PLATE REV). |
 | [`trig-mute`](trig-mute/README.md) | stock effects with TRIG MUTE: mute a single trig without deleting it. |
 | [`tuned-comb`](tuned-comb/README.md) | TUNED COMB on FX1 beside the stock effects (all but PLATE REV and SPRING REV). |
 | [`tuned-comb-fx2`](tuned-comb-fx2/README.md) | TUNED COMB live on FX1 and FX2 beside the stock effects (all but PLATE REV and SPRING REV). |

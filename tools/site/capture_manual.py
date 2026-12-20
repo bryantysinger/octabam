@@ -539,13 +539,13 @@ def capture_aux_control(p,r):
     press(p,'tempo')
     shot(p,'aux-control','engine','TEMPO: the DELAY and REVERB engine controls, stored per bank and Part.',r)
     press(p,'tempo')
-    shot(p,'aux-control','mixer','TEMPO pressed again: the sends mixer, with the encoder legend, the return levels, tap positions and the T1-4 and T5-8 columns.',r)
+    shot(p,'aux-control','mixer','TEMPO pressed again: the sends page. The knobs sit where encoders A-F are: DRTN and RRTN (the bus returns), TRK, the track\'s DEL and REV sends, and TAP. The bars on the left are the eight tracks\' DEL and REV sends.',r)
     enc(p,2,1)
     enc(p,3,40)
     enc(p,4,25)
-    shot(p,'aux-control','sends','TEMPO: DEL and REV sends of the highlighted track.',r)
+    shot(p,'aux-control','sends','TEMPO: C selects T2; D and E set its DEL and REV sends.',r)
     enc(p,5,1)
-    shot(p,'aux-control','tap','TEMPO: encoder F turned once moves the DEL tap from POST to PRE.',r)
+    shot(p,'aux-control','tap','TEMPO: encoder F turned once moves the DEL tap from POST to PRE (D.PRE).',r)
     close(p)
     # PROJECT > MIDI > CHANNELS: the BUS row follows the eight track rows.
     press(p,'proj');press(p,'down',3);press(p,'right');press(p,'down',2);press(p,'yes')
@@ -595,6 +595,19 @@ def capture_midi_follow(p,r):
     shot(p,'midi-follow','fixed','FOLLOW: FIXED octave 3 and TRIG update.',r)
 
 
+def capture_pickup_window(p,r):
+    # T1 is configured as PICKUP in prepare(); open Playback (SRC) page to show DIV (C) and SHFT (D).
+    press(p,'t1');press(p,'pg_playback')
+    shot(p,'pickup-window','src','Pickup SRC page showing DIV (Encoder C) and SHFT (Encoder D).',r)
+
+
+def capture_masterless_pickup(p,r):
+    # PROJ > BRAIN > SETTINGS. In test/masterless-pickup, APPLY DFLTS, EVENT LOG, MIDI LOG (BRAIN) precede MASTERLESS PICKUP > ENABLED.
+    p.open_menu();press(p,'up',5);press(p,'down',4);press(p,'right');press(p,'down',2);press(p,'yes')
+    press(p,'down',3)
+    shot(p,'masterless-pickup','setting','BRAIN > SETTINGS: MASTERLESS PICKUP > ENABLED, on by default.',r)
+
+
 def capture_audiomidiout(p,r):
     # An MKI capture (FUNC + BANK is the MKI's chord). FUNC + BANK opens PATTERN SETTINGS; DOWN, RIGHT enters T1's tab, five DOWNs scroll MIDI OUT (row 7) into view.
     p.chord('func','bank')
@@ -602,6 +615,31 @@ def capture_audiomidiout(p,r):
     shot(p,'audiomidiout','row-off','PATTERN SETTINGS, track T1: MIDI OUT scrolled into view, OFF by default.',r)
     enc(p,6,1)  # the LEVEL encoder's row (0x36) edits the row
     shot(p,'audiomidiout','channel','PATTERN SETTINGS, track T1: MIDI OUT set to channel 1.',r)
+
+
+def capture_microtuning(p,r):
+    # PROJ > BRAIN > SETTINGS: BRAIN's three rows (APPLY DFLTS, EVENT LOG, MIDI LOG), then MICROTUNING (ROOT, TUNE).
+    p.open_menu();press(p,'up',5);press(p,'down',4);press(p,'right');press(p,'down',2);press(p,'yes')
+    press(p,'down',4)
+    shot(p,'microtuning','settings','BRAIN > SETTINGS: MICROTUNING with default ROOT C and TUNE 12-TET.',r)
+    press(p,'up');press(p,'yes',2)
+    press(p,'down');press(p,'yes',2)
+    shot(p,'microtuning','active','BRAIN > SETTINGS: MICROTUNING set to ROOT D and TUNE 7-LIM HARM.',r)
+
+
+def capture_locks_neighbor(p, r):
+    press(p, 't1')
+    p.rt.uc.mem_write(0x460d16f0, (6).to_bytes(4, 'big'))
+    p.key('func', True)
+    press(p, 'up')
+    press(p, 'down')
+    shot(p, 'locks', 'trig-mode', 'LOCKS audio trig mode in the trig-mode selector.', r)
+    p.key('func', False)
+    press(p, 'no')
+    press(p, 't2')
+    p.chord('func', 'pg_playback')
+    enc(p, 0, 1)
+    shot(p, 'neighbour-link', 'setup', 'Stock NEIGHBOR SRC SETUP with the LINK switch.', r)
 
 
 def capture_filler(p,r):
@@ -659,11 +697,20 @@ def prepare(remix,project,assignments):
         for t in range(1,9):
             otp.set_fx(fixture,'fx1',t,0,guard=False)
             otp.set_fx(fixture,'fx2',t,'FILTER' if t in (1,5) else 'SEND',guard=False)
+    if remix=='test/locks-neighbor-link':
+        for bank in fixture.glob('bank*.work'):
+            for part in range(1, otp.NPARTS + 1):
+                otp.set_machine_type(fixture, int(bank.stem[4:]), part, 2, 3, guard=False)
     if remix=='test/seq':
         for bank in fixture.glob('bank*.work'):
             for part in range(1, otp.NPARTS + 1):
                 otp.set_machine_type(fixture, int(bank.stem[4:]), part, 1, 1,
                                      guard=False)  # T1 FLEX: SRC/PTCH, not THRU's SRC/INAB
+    if remix=='test/pickup-window':
+        for bank in fixture.glob('bank*.work'):
+            for part in range(1, otp.NPARTS + 1):
+                otp.set_machine_type(fixture, int(bank.stem[4:]), part, 1, 4,
+                                     guard=False)  # T1 PICKUP: SRC page shows DIV + SHFT
     for track,slot,key in assignments:
         m=registry.modules()[key]
         values=list(otp.module_defaults(m))
@@ -736,19 +783,23 @@ def prepare(remix,project,assignments):
 
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
-    ap.add_argument('groups',nargs='+',choices=['aux-control','seq','core','plocks','features','inserts','bus','extras','machines','probes','midi-scales','midi-loopback','midi-follow','utilities','varispeed','usb','octa303','cxosc','granular','distorx','verberation','devilish','delay-pingpong','morph','free-loop','vibrato','resonator','void','drummer','clyps','mushrm','atomizer','sawww','audiomidiout','filler'])
+    ap.add_argument('groups',nargs='+',choices=['aux-control','seq','core','plocks','features','inserts','bus','extras','machines','probes','midi-scales','midi-loopback','midi-follow','utilities','varispeed','usb','octa303','cxosc','granular','distorx','verberation','devilish','delay-pingpong','morph','free-loop','vibrato','resonator','void','drummer','clyps','mushrm','atomizer','sawww','audiomidiout','filler','locks-link','masterless-pickup','microtuning','pickup-window'])
     cfg=Path.home()/'.octabam_project'
     ap.add_argument('--project',default=os.environ.get('OT_PROJECT') or (cfg.read_text().strip() if cfg.is_file() else ''))
     a=ap.parse_args();OUT.mkdir(parents=True,exist_ok=True)
     for group in a.groups:
         assignments=[]
-        if group=='seq': jobs=[('test/seq',capture_seq,[])]
+        if group=='locks-link': jobs=[('test/locks-neighbor-link',capture_locks_neighbor,[])]
+        elif group=='seq': jobs=[('test/seq',capture_seq,[])]
         elif group=='core': jobs=[('octabam',capture_core,[])]
         elif group=='midi-loopback':jobs=[('midi-loopback',capture_midi_loopback,[])]
         elif group=='midi-follow':jobs=[('midi-follow',capture_midi_follow,[])]
         elif group=='plocks': jobs=[('octabam',capture_plocks,[(1,'fx2','PLATE REV')])]
         elif group=='audiomidiout':jobs=[('audiomidiout',capture_audiomidiout,[])]
+        elif group=='microtuning':jobs=[('microtuning',capture_microtuning,[])]
         elif group=='filler':jobs=[('filler',capture_filler,[])]
+        elif group=='pickup-window':jobs=[('test/pickup-window',capture_pickup_window,[])]
+        elif group=='masterless-pickup':jobs=[('test/masterless-pickup',capture_masterless_pickup,[])]
         elif group=='midi-scales':jobs=[('midi-scales',capture_midi_scales,[])]
         elif group=='features':
             # A scratch selection: THR and REC_TRIG_MUTE share a hook and cannot coexist, and

@@ -1188,24 +1188,24 @@
     },
     "mixer": {
       "image": "aux-control/mixer.png",
-      "caption": "TEMPO pressed again: the sends mixer, with the encoder legend, the return levels, tap positions and the T1-4 and T5-8 columns.",
+      "caption": "TEMPO pressed again: the sends page. The knobs sit where encoders A-F are: DRTN and RRTN (the bus returns), TRK, the track's DEL and REV sends, and TAP. The bars on the left are the eight tracks' DEL and REV sends.",
       "remix": "octabam-bus",
       "source": "emulator panel UART",
-      "firmware_sha256": "89ff0941ad4dbba7f3a03042a7ec29747adba8b7b733d5e121cc266bb66b2eb2"
+      "firmware_sha256": "6df0be6ecd067ecb954c134c1b3c89db29837da11dd1b19ef3b2244f1c13baee"
     },
     "sends": {
       "image": "aux-control/sends.png",
-      "caption": "TEMPO: DEL and REV sends of the highlighted track.",
+      "caption": "TEMPO: C selects T2; D and E set its DEL and REV sends.",
       "remix": "octabam-bus",
       "source": "emulator panel UART",
-      "firmware_sha256": "89ff0941ad4dbba7f3a03042a7ec29747adba8b7b733d5e121cc266bb66b2eb2"
+      "firmware_sha256": "6df0be6ecd067ecb954c134c1b3c89db29837da11dd1b19ef3b2244f1c13baee"
     },
     "tap": {
       "image": "aux-control/tap.png",
-      "caption": "TEMPO: encoder F turned once moves the DEL tap from POST to PRE.",
+      "caption": "TEMPO: encoder F turned once moves the DEL tap from POST to PRE (D.PRE).",
       "remix": "octabam-bus",
       "source": "emulator panel UART",
-      "firmware_sha256": "89ff0941ad4dbba7f3a03042a7ec29747adba8b7b733d5e121cc266bb66b2eb2"
+      "firmware_sha256": "6df0be6ecd067ecb954c134c1b3c89db29837da11dd1b19ef3b2244f1c13baee"
     },
     "bus-channel": {
       "image": "aux-control/bus-channel.png",
@@ -1252,6 +1252,58 @@
       "remix": "filler",
       "source": "emulator panel UART",
       "firmware_sha256": "b0cadea57d428fcb40dd4f9ee5619512a0543327caf38abd327191f62eab2c06"
+    }
+  },
+  "locks": {
+    "trig-mode": {
+      "image": "locks/trig-mode.png",
+      "caption": "LOCKS audio trig mode in the trig-mode selector.",
+      "remix": "test/locks-neighbor-link",
+      "source": "emulator panel UART",
+      "firmware_sha256": "8940988d8f24e53c3126df2101ac9491cb3474f9a3cc86f8df3fa31f605e1b73"
+    }
+  },
+  "neighbour-link": {
+    "setup": {
+      "image": "neighbour-link/setup.png",
+      "caption": "Stock NEIGHBOR SRC SETUP with the LINK switch.",
+      "remix": "test/locks-neighbor-link",
+      "source": "emulator panel UART",
+      "firmware_sha256": "8940988d8f24e53c3126df2101ac9491cb3474f9a3cc86f8df3fa31f605e1b73"
+    }
+  },
+  "masterless-pickup": {
+    "setting": {
+      "image": "masterless-pickup/setting.png",
+      "caption": "BRAIN > SETTINGS: MASTERLESS PICKUP > ENABLED, on by default.",
+      "remix": "test/masterless-pickup",
+      "source": "emulator panel UART",
+      "firmware_sha256": "d3fb620ed2bf7fcfc27c575c557aa08f56cba4ab9bdb43435f8accc69c870504"
+    }
+  },
+  "microtuning": {
+    "settings": {
+      "image": "microtuning/settings.png",
+      "caption": "BRAIN > SETTINGS: MICROTUNING with default ROOT C and TUNE 12-TET.",
+      "remix": "microtuning",
+      "source": "emulator panel UART",
+      "firmware_sha256": "eafaf932a436d9ca504184d84537bee0d281e9c93f8116114813e3396178ec78"
+    },
+    "active": {
+      "image": "microtuning/active.png",
+      "caption": "BRAIN > SETTINGS: MICROTUNING set to ROOT D and TUNE 7-LIM HARM.",
+      "remix": "microtuning",
+      "source": "emulator panel UART",
+      "firmware_sha256": "eafaf932a436d9ca504184d84537bee0d281e9c93f8116114813e3396178ec78"
+    }
+  },
+  "pickup-window": {
+    "src": {
+      "image": "pickup-window/src.png",
+      "caption": "Pickup SRC page showing DIV (Encoder C) and SHFT (Encoder D).",
+      "remix": "test/pickup-window",
+      "source": "emulator panel UART",
+      "firmware_sha256": "5e5533dc7973c7f5280b696951c3b4f52127b7e8fbc75004613f1807baf569b2"
     }
   }
 }

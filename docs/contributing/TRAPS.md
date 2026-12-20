@@ -1160,6 +1160,23 @@ panel's keys. A long file write there holds every key for its length.
 **Fix:** a job of its own, taken at the engine's receive (`0x40084854`, or `0x4008485e` where BRAIN takes
 its own). **Gate:** a key pressed during the job is answered before the job ends.
 
+<a id="trap-part-switch"></a>
+### An audio change can be consumed before its Part is ready
+
+**Symptom.** The sequencer prepares audio trigs and the frame handler takes
+them, but no voice starts for a whole pattern. Previous samples keep playing.
+
+**Cause.** The frame handler can consume and clear the audio change flags
+at `0x46c7fa80` while the switch is still computing the per-track mask.
+The engine applies the previous Part and rejects incoming trigs for the new one.
+
+**Fix.** [PART SWITCH FIX](../../modules/part-switch-fix/README.md) publishes
+the mask in one write after the bank and Part.
+
+**Gate.** `verify_part_switch_fix` models an interrupt after the track loop.
+It requires stock to expose the stale Part and the linked switch to publish
+the requested bank and Part with the complete stock mask.
+
 <a name="trap-step-ahead"></a>
 
 ### A gate at the step handler is a step early: the first trig at PLAY was computed before PLAY
@@ -1315,6 +1332,14 @@ before calling the FX draw callback. `verify_plocks_p2` now compares UART
 LCD pixels with normal-value references, exercises reholding without a
 knob turn, and checks the other windows. A lock-byte assertion alone
 cannot establish that a user can see the edit.
+
+The edit paths had the same weak test. `plk_edit` and the knob-push claim
+took any nonzero popup on the FX1 or FX2 page for SETUP, and a long hold on a
+sample-locked step opens stock's sample-lock popup there: every knob turn
+after it became a hidden page-2 lock and page 1 took nothing. All three
+paths now share `plk_setup_open` (descriptor window, open flag, geometry).
+`verify_plocks_p2`'s `samplelock` scenario holds a sample-locked step past
+the popup on the FX2 main page and requires a page-1 lock and no page-2 one.
 
 <a id="trap-page-plane"></a>
 ### The page plane `0x46c7e0ea` is not the screen
@@ -1540,13 +1565,17 @@ address`. Nothing was stale: OCTA303's `o3_over` table is `.long o3_names`
 then `.short 0x05f`, the shift put `o3_names` at an address with low half
 `0x4011`, and the scan read `0x4011005f` against staging
 `0x40110000..0x40110820`. The refusal named no word, so a CI cycle went to
-adding the names. Fix: the refusal prints each word, its runtime address and
-the symbol under it; on a hit the build runs again with staging 64 KiB
-higher (`OCTABAM_STAGE_SHIFT`, twice at most). A stale pointer comes from
-the link and moves with staging; a coincidence does not. The image does not
-depend on where staging was. Rule: a scan of raw bytes for a value range
-needs a second reading before it refuses. Gate: the scan itself, now
-re-run against a moved range.
+adding the names. Moving staging until no word spelled it was not enough:
+BLACKPYRAMIDS_303's packed tanh table spells `0x4011xxxx`, `0x4012xxxx` and
+`0x4013xxxx`, and the stock image already spells `0x4012xxxx`, so the retries
+found no free range. Fix: on a hit the build runs once more with staging in
+a range that does not overlap the first, and compares the two runtimes. A
+stale pointer comes from the link and moves with staging, so its bytes
+differ; a coincidence keeps the same bytes and is kept. A word that moved is
+refused, with its runtime address and the symbol under it. The image does
+not depend on where staging was. Rule: a scan of raw bytes for a value range
+needs a second reading before it refuses, and the second reading asks
+whether the word moved. Gate: the scan itself, comparing the two runs.
 
 <a name="trap-machine-clamp"></a>
 
@@ -2129,6 +2158,21 @@ never fired or re-armed. Fix: inside a callback, clear only the slot's callback
 field (`0x460d5a28 + 16*slot + 8`); the dispatcher then unlinks the slot and does
 not re-arm it. Call `UNTIMER` from key handlers and other non-callback code only.
 **Gate:** `tools/morph/test_morph.py` (`no_untimer_in_callback`).
+
+<a id="trap-timer-slot-reuse"></a>
+
+### A callback that frees its own timer slot first gives it to the next TIMER
+
+**AFTER NO ON A TEMPLATE'S SCREEN IN BRAIN > TEMPLATES, UP AND DOWN STOPPED REDRAWING EVERY MENU UNTIL A POWER
+CYCLE.** The cursor moved; a track change showed it. BRAIN's `back_cb` cleared its slot's callback field
+(trap-timer-callback) and then opened TEMPLATES, whose enter armed the list's live timer. `TIMER`
+(`0x40031a0c`) takes the first slot whose callback field is 0, which was the slot the dispatcher was still
+running. It set a new due time and linked the slot further down the list. The dispatcher (`0x4003197a`) then
+read that slot's next pointer as the new head, so every timer between the old head and the slot's new place was
+never fired again; stock's redraw timers were among them. Fix: a callback clears its own callback field as its
+last step (`timer_take` at the start, `timer_end` at the end, `modules/brain/brain.c`), so no `TIMER`, popup or
+state's enter inside it can take the slot. **Gate:** `verify_brain` panes group: after NO on a template's
+screen, every slot in use is linked from the head (`0x460d1e08`).
 
 
 <a name="trap-port-xfader"></a>
