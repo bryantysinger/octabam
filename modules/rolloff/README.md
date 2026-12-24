@@ -60,20 +60,20 @@ The cycle model (`interlock_scan.py`, not a unit), a 16-sample block:
 
 | setting | cycles a sample | of a core |
 |---|---|---|
-| off | 16 | 0.3 % |
-| HP or LP at 6DB | 49, 46 | 1.1 %, 1.0 % |
-| HP and LP at 6DB | 79 | 1.7 % |
-| one at 12DB, one at 6DB | 109 to 113 | 2.4 to 2.5 % |
-| both at 12DB | 142 | 3.1 % |
-| 6DB, one corner moving every block | 112 | 2.5 % |
-| 6DB, LINK, both corners moving | 119 | 2.6 % |
-| 12DB, LINK, both corners moving | 188 | 4.2 % |
-| 12DB, both corners and both depths moving | 277 | 6.1 % |
+| off | 15 | 0.3 % |
+| HP or LP at 6DB | 42, 39 | 0.9 % |
+| HP and LP at 6DB | 66 | 1.4 % |
+| HP at 12DB, LP at 6DB | 93 | 2.0 % |
+| both at 12DB | 116 | 2.6 % |
+| 6DB, HP alone, its corner moving every block | 79 | 1.7 % |
+| 6DB, LINK, both corners moving | 112 | 2.5 % |
+| 12DB, LINK, both corners moving | 176 | 3.9 % |
+| 12DB, both corners and both depths moving | 240 | 5.3 % |
 
 Stock FILTER is 236 (5.2 %) in the same model. The targets are worked out only
 when a knob, an LFO or a lock moves a word.
 
-591 words of code, in PLATE REV's 594, and a 198-word table in its X data.
+589 words of code, in PLATE REV's 594, and a 198-word table in its X data.
 
 ## Files
 

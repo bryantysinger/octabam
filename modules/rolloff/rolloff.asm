@@ -20,7 +20,8 @@
 ;   $0a the frames' start   $0c the edge: steps from OFF   $0d scratch
 ;   $0e 1 while an LP runs
 ;   $10 $18 $20 $28  four sections: HP, HP's second, LP, LP's second:
-;     HP +0 +1 L's state, high and low, +2 +3 R's   LP +0 L's, +1 R's
+;     HP +2 +1 L's state, high and low, +0 +3 R's (the order its loop reads
+;     them in)   LP +0 L's, +1 R's
 ;     +4 m, the depth, running   +5 b, the corner   +6 m's target   +7 b's
 ;   $30 .. $36  the record words the targets were made from
 ;
@@ -127,10 +128,18 @@ lfwdz:
         bsr     ro_dep
 ro_sectz:
 ; ---- the four sections, each a pass over the block; an idle one costs its test
+        move    #$0,x0
+        move    x0,x:(r7+$0e)
+        move    #$3,m1                  ; an HP's state is a ring of four words
+        move    #$3,m3
         lua     (r7+$10),r4
         bsr     ro_hpsec
         lua     (r7+$18),r4
         bsr     ro_hpsec
+        move    #>$1,x0
+        move    x0,x:(r7+$0e)
+        move    x0,m1                   ; an LP's, of two
+        move    x0,m3
         lua     (r7+$20),r4
         bsr     ro_lpsec
         lua     (r7+$28),r4
@@ -148,150 +157,139 @@ ro_sectz:
 ; ---------------------------------------------------------------------------
 ; ro_hpsec, ro_lpsec -- one section over the block. r4 -> the section.
 ; Still: m and the corner fixed. Moving: m steps each sample, and the state
-; first loses mu of itself for the rise.
+; first loses mu of itself for the rise. The state is read by one pointer and
+; written by another, each on a ring of the section's words; a still loop reads
+; the next channel's while this one's sums run. n1 only holds a number.
 ; ---------------------------------------------------------------------------
 ro_hpsec:
-        move    #$0,x0
-        move    x0,x:(r7+$0e)
         bsr     ro_prep
         tst     a
-        beq     ro_houtz                ; off: nothing to do
+        beq     ro_houtz              ; off: nothing to do
         move    x:(r7+$0a),r0
-        lua     (r4+$0),r1              ; the state is read by r1 and written by r3,
-        lua     (r4+$0),r3              ; each on a ring of its four words
-        move    #>$3,m1
-        move    #>$3,m3
-        move    x:(r4+$5),y1            ; G
-        move    x:(r4+$4),y0            ; m
+        lua     (r4+$1),r3              ; writes; the still loop reads by r1
+        move    x:(r4+$5),x0            ; G
+        move    x:(r4+$4),x1            ; m
         cmp     #$2,a
         beq     ro_hmovz
+        lua     (r4+$0),r1
+        move    x:(r4+$2),a             ; L's state, high
         do      n7,>lfhsz
-        move    x:(r1)+,a               ; L: its state, high ...
+        move    x:(r0),b                ; L, its state's high word in a
+        sub     a,b             x:(r1)+,y1 ; the other channel's, for its turn
+        move    x:(r1)+,a0              ; this one's low word
+        move    b,y0                    ; d = x - s
+        mac     y0,x0,a                 ; low = s + G d
         move    x:(r0),b
-        sub     a,b
-        move    x:(r1)+,a0              ; ... and low
-        move    b,x0                    ; d = x - s
-        mac     x0,y1,a                 ; low = s + G d
-        move    x:(r0),b
-        move    a,x1
-        mac     x0,y1,a                 ; s' = low + G d
+        mac     y0,x0,a         a,y0    ; s' = low + G d
         mac     -x1,y0,b                ; x - m low
         rnd     b
-        move    a,x:(r3)+
         move    a0,x:(r3)+
+        tfr     y1,a            a,x:(r3)+ a,y1
         move    b,x:(r0)+
-        move    x:(r1)+,a               ; R: its state, high ...
+        move    x:(r0),b                ; R, its state's high word in a
+        sub     a,b             x:(r1)+,y1 ; the other channel's, for its turn
+        move    x:(r1)+,a0              ; this one's low word
+        move    b,y0                    ; d = x - s
+        mac     y0,x0,a                 ; low = s + G d
         move    x:(r0),b
-        sub     a,b
-        move    x:(r1)+,a0              ; ... and low
-        move    b,x0                    ; d = x - s
-        mac     x0,y1,a                 ; low = s + G d
-        move    x:(r0),b
-        move    a,x1
-        mac     x0,y1,a                 ; s' = low + G d
+        mac     y0,x0,a         a,y0    ; s' = low + G d
         mac     -x1,y0,b                ; x - m low
         rnd     b
-        move    a,x:(r3)+
         move    a0,x:(r3)+
+        tfr     y1,a            a,x:(r3)+ a,y1
         move    b,x:(r0)+
 lfhsz:
         nop
 ro_houtz:
         rts
 ro_hmovz:
-        do      n7,>lfhmz
-        move    y0,b
+        lua     (r4+$2),r1
         move    x:(r7+$06),x0
-        add     x0,b                    ; m steps
-        move    b1,y0
-        move    x:(r1)+,a               ; L: its state, high ...
-        move    x:(r1)+,a0              ; ... and low
-        move    a,x0
-        move    x:(r7+$07),x1
-        mac     -x1,x0,a                ; the rise in m paid for
+        move    x0,n1                   ; m's slope
+        move    x:(r7+$07),y1           ; mu
+        move    x:(r4+$5),x0
+        do      n7,>lfhmz
+        move    x1,b
+        move    n1,y0
+        add     y0,b                    ; m steps
+        move    x:(r1)-,a                ; L: its state, high
+        move    b1,x1
+        move    x:(r1)+,a0               ; ... and low
+        move    a,y0
         move    x:(r0),b
+        mac     -y1,y0,a                ; the rise in m paid for
         sub     a,b
-        move    b,x0                    ; d = x - s
-        mac     x0,y1,a                 ; low = s + G d
+        move    b,y0                    ; d = x - s
+        mac     y0,x0,a                 ; low = s + G d
         move    x:(r0),b
-        move    a,x1
-        mac     x0,y1,a                 ; s' = low + G d
+        mac     y0,x0,a         a,y0    ; s' = low + G d
         mac     -x1,y0,b                ; x - m low
         rnd     b
-        move    a,x:(r3)+
         move    a0,x:(r3)+
+        move    a,x:(r3)+
         move    b,x:(r0)+
-        move    x:(r1)+,a               ; R: its state, high ...
-        move    x:(r1)+,a0              ; ... and low
-        move    a,x0
-        move    x:(r7+$07),x1
-        mac     -x1,x0,a                ; the rise in m paid for
+        move    x:(r4),a                 ; R: its state, high
+        move    x:(r1+$1),a0             ; ... and low
+        move    a,y0
         move    x:(r0),b
+        mac     -y1,y0,a                ; the rise in m paid for
         sub     a,b
-        move    b,x0                    ; d = x - s
-        mac     x0,y1,a                 ; low = s + G d
+        move    b,y0                    ; d = x - s
+        mac     y0,x0,a                 ; low = s + G d
         move    x:(r0),b
-        move    a,x1
-        mac     x0,y1,a                 ; s' = low + G d
+        mac     y0,x0,a         a,y0    ; s' = low + G d
         mac     -x1,y0,b                ; x - m low
         rnd     b
-        move    a,x:(r3)+
         move    a0,x:(r3)+
+        move    a,x:(r3)+
         move    b,x:(r0)+
 lfhmz:
         nop
-        move    y0,x:(r4+$4)
+        move    x1,x:(r4+$4)
         rts
 
 ro_lpsec:
-        move    #>$1,x0
-        move    x0,x:(r7+$0e)
         bsr     ro_prep
         tst     a
-        beq     ro_loutz
+        beq     ro_loutz              ; off: nothing to do
         move    x:(r7+$0a),r0
-        lua     (r4+$0),r1
-        lua     (r4+$0),r3
-        move    a,x1                    ; still or moving
-        move    x:(r4+$5),y0
-        move    #>$7fffff,a
-        sub     y0,a
-        move    a,x0                    ; 1 - b
-        move    x:(r4+$4),y1
+        lua     (r4+$0),r1              ; writes
+        move    x:(r4+$5),x1            ; b
+        move    #>$7fffff,b
+        sub     x1,b
+        move    x:(r4+$4),y1            ; m
+        move    b,x0
         mpy     x0,y1,b                 ; c = (1 - b) m
-        move    x1,a
         cmp     #$2,a
         beq     ro_lmovz
-        move    y0,y1                   ; b
-        move    b1,y0                   ; c
+        lua     (r4+$1),r3
+        move    b1,y1
+        move    x:(r4),b                ; L's state
         do      n7,>lflsz
-        move    x:(r1)+,a               ; L: s
-        move    x:(r0),b
-        sub     a,b
-        move    b,x0                    ; d = x - s
-        mac     x0,y1,a                 ; s' = s + b d
-        move    x:(r0),b
-        rnd     a
-        mac     -y0,x0,b                ; x - c d
+        move    x:(r0),a                ; L, its state in b
+        sub     b,a             x:(r3)+,x0 ; the other channel's, for its turn
+        move    x:(r0),a        a,y0    ; d = x - s
+        mac     x1,y0,b                 ; s' = s + b d
+        mac     -y1,y0,a                ; x - c d
         rnd     b
-        move    a,x:(r3)+
-        move    b,x:(r0)+
-        move    x:(r1)-,a               ; R: s
-        move    x:(r0),b
-        sub     a,b
-        move    b,x0                    ; d = x - s
-        mac     x0,y1,a                 ; s' = s + b d
-        move    x:(r0),b
         rnd     a
-        mac     -y0,x0,b                ; x - c d
+        tfr     x0,b            b,x:(r1)+
+        move    a,x:(r0)+
+        move    x:(r0),a                ; R, its state in b
+        sub     b,a             x:(r3)+,x0 ; the other channel's, for its turn
+        move    x:(r0),a        a,y0    ; d = x - s
+        mac     x1,y0,b                 ; s' = s + b d
+        mac     -y1,y0,a                ; x - c d
         rnd     b
-        move    a,x:(r3)-
-        move    b,x:(r0)+
+        rnd     a
+        tfr     x0,b            b,x:(r1)+
+        move    a,x:(r0)+
 lflsz:
         nop
 ro_loutz:
         rts
 ro_lmovz:
+        lua     (r4+$0),r3
         move    y1,a                    ; m, stepped over the block
         move    x:(r7+$06),y1
         do      n7,>lflmsz
@@ -300,42 +298,39 @@ lflmsz:
         nop
         move    a1,x:(r4+$4)
         mpy     x0,y1,a
-        move    a1,x:(r7+$06)           ; c's slope
-        move    y0,y1
-        move    b1,y0
+        move    a1,x:(r7+$06)
+        move    a1,n1                   ; c's slope
+        move    b1,y1
+        move    x:(r7+$07),x0           ; mu
         do      n7,>lflmz
-        move    y0,b
-        move    x:(r7+$06),x0
-        add     x0,b                    ; c steps
-        move    b1,y0
-        move    x:(r1)+,a               ; L: s
-        move    a,x0
-        move    x:(r7+$07),x1
-        mac     -x1,x0,a                ; the rise in m paid for
-        move    x:(r0),b
-        sub     a,b
-        move    b,x0                    ; d = x - s
-        mac     x0,y1,a                 ; s' = s + b d
-        move    x:(r0),b
-        rnd     a
-        mac     -y0,x0,b                ; x - c d
+        move    n1,y0
+        move    y1,a
+        add     y0,a                    ; c steps
+        move    x:(r3)+,b               ; L: s
+        move    a1,y1
+        move    x:(r0),a
+        move    b,y0
+        mac     -y0,x0,b                ; the rise in m paid for
+        sub     b,a
+        move    x:(r0),a        a,y0    ; d = x - s
+        mac     x1,y0,b                 ; s' = s + b d
+        mac     -y1,y0,a                ; x - c d
         rnd     b
-        move    a,x:(r3)+
-        move    b,x:(r0)+
-        move    x:(r1)-,a               ; R: s
-        move    a,x0
-        move    x:(r7+$07),x1
-        mac     -x1,x0,a                ; the rise in m paid for
-        move    x:(r0),b
-        sub     a,b
-        move    b,x0                    ; d = x - s
-        mac     x0,y1,a                 ; s' = s + b d
-        move    x:(r0),b
         rnd     a
-        mac     -y0,x0,b                ; x - c d
+        move    b,x:(r1)+
+        move    a,x:(r0)+
+        move    x:(r3)+,b               ; R: s
+        move    x:(r0),a
+        move    b,y0
+        mac     -y0,x0,b                ; the rise in m paid for
+        sub     b,a
+        move    x:(r0),a        a,y0    ; d = x - s
+        mac     x1,y0,b                 ; s' = s + b d
+        mac     -y1,y0,a                ; x - c d
         rnd     b
-        move    a,x:(r3)-
-        move    b,x:(r0)+
+        rnd     a
+        move    b,x:(r1)+
+        move    a,x:(r0)+
 lflmz:
         nop
         rts
@@ -456,6 +451,13 @@ ro_prep:
         move    b,a
         add     x0,b                    ; (neither is negative)
         beq     ro_poffz                ; off, and staying off
+        cmp     x0,a
+        bne     ro_pgoz
+        move    x:(r4+$5),b
+        move    x:(r4+$7),x1
+        cmp     x1,b
+        beq     ro_pstlz                ; settled: nothing to work out
+ro_pgoz:
         move    #$0,x1
         move    x1,x:(r7+$06)
         move    x1,x:(r7+$07)
@@ -523,11 +525,11 @@ ro_prscz:
         move    x:(r7+$0e),b
         tst     b
         bne     ro_plpsz
-        move    a0,x:(r4+$1)
+        move    a0,x:(r4+$3)            ; (an HP's R)
         move    x:(r4+$2),x0
         mpy     x0,y1,a
         move    a1,x:(r4+$2)
-        move    a0,x:(r4+$3)
+        move    a0,x:(r4+$1)
         bra     ro_pcorz
 ro_plpsz:
         move    x:(r4+$1),x0            ; an LP's R
@@ -594,6 +596,7 @@ ro_psnaz:
         move    x0,a
         tst     a
         beq     ro_poffz
+ro_pstlz:
         move    #>$1,a
         rts
 ro_poffz:
