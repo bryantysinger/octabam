@@ -233,9 +233,9 @@ FX1 and FX2 rows of one setting price the same and are shown once.
 | DISTORX | SD-1 (min) | 180.4 | 285.4 | 6.3 % | 25.8 | displaced moves 38, two-word forms 20, arithmetic stalls 19 |
 | DISTORX | RAT, TURB (min) | 232.9 | 375.4 | 8.3 % | 40.8 | displaced moves 70, arithmetic stalls 35, P reads (movem) 11 |
 | EUCLID | every RATE value (5) (def) | 139.8 | 223.2 | 4.9 % | 20.2 | displaced moves 51, arithmetic stalls 20, branches 5 |
-| LOFI2 | RING (max) | 253.2 | 417.2 | 9.2 % | 53.5 | displaced moves 71, arithmetic stalls 35, branches 12 |
-| LOFI2 | DOWN (max) | 408.6 | 638.9 | 14.1 % | 81.6 | displaced moves 88, arithmetic stalls 59, two-word forms 27 |
-| LOFI2 | UP (max) | 408.2 | 638.1 | 14.1 % | 81.5 | displaced moves 88, arithmetic stalls 59, two-word forms 27 |
+| LOFI2 | RING (max) | 203.2 | 265.1 | 5.8 % | 14.5 | see its README |
+| LOFI2 | DOWN (max) | 307.6 | 381.9 | 8.4 % | 13.7 | see its README |
+| LOFI2 | UP (max) | 307.2 | 381.1 | 8.4 % | 13.5 | see its README |
 | MINIVERB | every RATE value (8) (max) | 311.6 | 507.6 | 11.2 % | 62.3 | displaced moves 59, arithmetic stalls 54, two-word forms 40 |
 | RESONATOR | defaults (max) | 240.8 | 302.3 | 6.7 % | 17.4 | displaced moves 16, arithmetic stalls 13, lua 10 |
 | STUTTR | FWD (dear) | 125.8 | 258.4 | 5.7 % | 20.6 | branches 61, displaced moves 40, arithmetic stalls 12 |
@@ -339,13 +339,11 @@ have.
 - **RESONATOR** (6.4 %; 14.0 % with the filter as a subroutine). The band
   filter runs inline, four passes a channel, with the coefficients and the sum
   in registers. Left: one arithmetic stall a pass.
-- **LOFI2** (14.1 %, over the cap; 14.4 % before the pass, its
-  README). The pass made the frame advance one `lua`, let the parity flip fill
-  the Hilbert chains' pointer waits, and loaded thirteen constants in one word:
-  15 cycles a sample in DOWN and UP, 17 words. Left: displaced moves (88: the
-  state is addressed from r7), arithmetic stalls (59), and `move a1,r5` then
-  `move p:(r5),y0` (a P read whose address is written the instruction before:
-  3 + 6 cycles, twice).
+- **LOFI2** (8.4 %; 14.1 % before December 2026's rewrite, its README). The
+  state is walked in the loop's order, left and right run side by side, and the
+  Hilbert chains share a word between neighbouring sections. Left: the two P
+  table reads (`p:(r5+n5)`, BRR's mantissa pair), about ten cycles a sample over
+  an X read.
 - **BBD** (11.5 % at `dear`, over the cap; 11.7 % before the pass,
   its README). The pass loaded twenty-four constants in one word (24 words, 6
   cycles a sample) and moved the anti-alias line's pointer load earlier (3 on
@@ -560,16 +558,13 @@ The sites of each effect's dearest setting, largest first (the full list:
 | 1.00 | arith | `move a,x:(r7+$34)` at eu_den_held+27 | `add b,a` at eu_den_held+26 |
 | 1.00 | arith | `move a,x:(r7+$1b)` at eu_den_held+34 | `add b,a` at eu_den_held+33 |
 
-**LOFI2**, DOWN (max): 638.9 cycles a sample, 81.6 of them stalls (after the pass; 654.2 and 89.6 before).
+**LOFI2**, DOWN (max): 381.9 cycles a sample, 13.7 of them stalls (638.9 and 81.6 before the rewrite).
 
 | stall/sample | kind | the instruction that waits | waits on |
 |---|---|---|---|
-| 3.00 | agu | `move p:(r5),y0` at lf_noshift+73 | `move a1,r5` at lf_noshift+72 |
-| 3.00 | agu | `move p:(r5),y0` at lf_noshift+80 | `move a1,r5` at lf_noshift+79 |
-| 2.81 | agu-lua | `move x:(r0),x1` at lf_fwd+66 | `lua (r0+$2),r0` at lf_noshift+157 |
-| 2.00 | agu | `move x:(r4)+,b` at lf_fwd+72 | `move r7,r4` at lf_fwd+70 |
-| 2.00 | agu | `move (r2)+` at lf_nomod+78 | `move r1,r2` at lf_nomod+76 |
-| 1.00 | arith | `move b,x:(r3)+n3` at lf_fwd+92 | `add x0,b a,x:(r3)+n3` at lf_fwd+91 |
+| 2.00 | agu | `move x:(r4)+,b` at lf_fwd+86 | `move r7,r4` at lf_fwd+84 |
+| 1.00 | arith | `move a,y1` at lf_join+51 | `asr #$6,a,a` at lf_join+50 |
+| 1.00 | arith-tcc | `move b,x:(r3)+n3` at lf_join+56 | `teq y0,b` at lf_join+55 |
 
 **MINIVERB**, RATE=0.34 (max): 507.6 cycles a sample, 62.3 of them stalls (after
 the tap pass; 608.8 and 150.3 before).

@@ -1,0 +1,1 @@
+- **LOFI2: about 40 % less DSP load, same sound.** `modules/lofi2`: left and right run side by side, the state is laid out in the order the loop reads it, and the Hilbert chains no longer store each section's input twice. DOWN and UP 14.1 % to 8.4 % of a DSP core per instance, RING 9.2 % to 5.8 %, by the cycle model.

@@ -41,32 +41,30 @@
 ;             field of r6+$e
 ;
 ; ---- r7 slots -------------------------------------------------------------
-; All below $40 (one-word displacements, about 2/3 the cost of the two-word
-; form on the chip: CHIP.md section 2, probe 57) except the Hilbert state.
-;   the glides lf_gset steps, in use then step, walked by r4/r3 each sample:
+; $00-$1c is laid out in the order the sample loop reads it: r4 walks it
+; reading and r3 trails writing, one cycle an access against two or more for
+; x:(r7+d). A word moved here moves the walk; keep the two together.
+;   the glides lf_gset steps, in use then step:
 ;     $00/$01 MIX   $02/$03 GAIN/4   $04/$05 fdbk   $06/$07 amph offset
 ;     $08/$09 LPF c   $0a/$0b LPF kd   $0c/$0d carrier step
 ;   (per block, before the glide setup, the step slots hold the targets)
-;   the MODE duck:
-;     $10 running mode (PERSISTENT: the mode actually playing)
-;     $11 duck depth e, 0 = none .. $7fffff = wet fully out (PERSISTENT)
-;     $13 duck step, signed (per block)   $15 MODE as the knob has it (per block)
-;   persistent:
-;     $19 held L      $1a held R      $1b srr phase      $1c carrier phase
-;     $17 SRR rate in use (glided per sample toward $16, its per-block step)
-;     $29 BRR E in use (the one per-sample one-pole, toward $28, the target)
-;     $0e/$0f the shelf allpass's dropped bits, L/R
-;     $20/$12 the shelf's ap[n-1] and x[n-1], L    $38/$26 the same, R
-;     $3b/$3c lastwet L/R (the feedback tap)
-;     $37 r1/r2, the Hilbert ring's place, across blocks
-;   per block:
+;     $0e duck depth e, 0 = none .. $7fffff = wet fully out (PERSISTENT)
+;     $0f duck step, signed (per block)
+;     $10 SRR rate in use, $11 its per-block step (before that, its target)
+;     $12 SRR phase   $13/$14 held L/R
+;     $15 BRR E in use (the one per-sample one-pole)   $16 its target
+;     $17/$18 the shelf allpass's dropped bits, L/R
+;     $19/$1a the shelf's x[n-1], L/R   $1b/$1c its ap[n-1], L/R
+;   reached by displacement:
+;     $1d running mode (PERSISTENT: the mode actually playing)
+;     $1e MODE as the knob has it (per block)   $1f carrier phase
 ;     $21 range   $22 mode   $25 ptable base   $27 ring flag   $32 shift flag
-;   per sample:
-;     $2a m, $2b 1/(2m) -- BRR's step pair   $2c sin  $2d cos
-;     $33 dry L   $34 dry R   $35 v L   $36 v R   $3d/$3e chain inputs L/R
-;   free: $14 $18 $1d-$1f $23 $24 $2e-$31 $3f $80-$83
-;   $40-$67 the four Hilbert chains' state, a ring of two parity halves;
-;   $68-$6f their coefficients, written by init (see the chains below)
+;     $2c sin  $2d cos  $3d/$3e chain inputs L/R (per sample)
+;     $37 r1/r2, the Hilbert ring's place, across blocks
+;     $3b/$3c lastwet L/R (the feedback tap)
+;   $40-$67 the Hilbert chains' state, a ring of two parity halves
+;   $68-$6f their coefficients, written by init (chain A's four, then B's)
+;   free: $20 $23 $24 $26 $28-$2b $2e-$31 $33-$36 $38-$3a $3f $70-$83
 ;   $84..$8a is host-owned: nothing there survives across calls, and
 ;   LOFI2 uses none of it (CHIP.md section 5).
 ; ---- boot garbage --------------------------------------------------------
@@ -77,14 +75,13 @@
 ;   * SRR phase: init zeroes it, and it stays in 0 .. 1.0 by construction.
 ;
 ; CYCLES_FORWARD_BRANCHES
-; Every conditional branch in the sample loop jumps FORWARD and can only
-; SKIP code, so the word span remains a ceiling: the two modulator gates
-; (the SRR latch is branch-free, with Tccs). A backward one would be a loop
+; The sample loop's one branch picks the modulator (RING or SHIFT, a
+; MODEFORK) and jumps FORWARD, so the word span remains a ceiling (the SRR
+; latch is branch-free, with Tccs). A backward one would be a loop
 ; the span counts once, which that declaration must never be used to hide.
 ;
-; Every mpy is `mpy x0,y1`, `mpy y0,x0` or `mpy y1,x1` -- the operand orders
-; dsp_asm encodes SIGNED (y1,x1 checked in the listing: 0x..f0, QQQ=111,
-; not 01278f mpysu; it is the Hilbert sections' only form). AND and ASL leave A2 STALE and a store would
+; Every mpy and mac is x0,y1 / y0,x0 / x1,y0 / y1,x1 / y1,y0 -- operand
+; orders dsp_asm encodes SIGNED (checked in the disassembly: no mpysu). AND and ASL leave A2 STALE and a store would
 ; then saturate, so every value passing through one leaves via a1 into a
 ; clean register first.
 ; ---------------------------------------------------------------------------
@@ -106,10 +103,10 @@ lfiniz:
 ; start fully ducked: the first block takes the knob's MODE and fades the
 ; wet in over the duck's 5 ms instead of starting it with a step
         move    #>$7fffff,x0
-        move    x0,x:(r7+$11)
+        move    x0,x:(r7+$0e)
 ; SRR's rate starts at 1.0 (a latch every sample) and glides to the knob's
         move    #$40,x0                  ; (short immediate: bits 23-16)
-        move    x0,x:(r7+$17)
+        move    x0,x:(r7+$10)
 ; the Hilbert chains' coefficients (c = a^2), chain A's four and then B's,
 ; and the ring's start
         move    r7,r5
@@ -157,7 +154,7 @@ proc:
         move    x:(r6+$d),a             ; MODE, slot 8, knob field
         and     #>$7f0000,a
         move    a1,x0
-        move    x0,x:(r7+$15)           ; MODE as the knob has it
+        move    x0,x:(r7+$1e)           ; MODE as the knob has it
 
 ; ---- the MODE duck --------------------------------------------------------
 ; A MODE change swaps one modulator for an unrelated one (or reverses the
@@ -167,19 +164,19 @@ proc:
 ; Only the running mode ($10) reaches the flags below, never the knob. The
 ; switch waits for a block boundary, so the wet may sit out for up to one
 ; block (16 samples) longer. MIX then runs at m*(1-e), exactly m when e = 0.
-        move    x:(r7+$11),a            ; e
+        move    x:(r7+$0e),a            ; e
         move    #>$7fff00,x1
         sub     x1,a                    ; >= 0: fully ducked
-        move    x:(r7+$10),b            ; the running mode
+        move    x:(r7+$1d),b            ; the running mode
         tpl     x0,b                    ; fully ducked: take the knob's
-        move    b,x:(r7+$10)
+        move    b,x:(r7+$1d)
         move    b,x:(r7+$22)            ; every flag below reads THIS
-        move    x:(r7+$15),a
+        move    x:(r7+$1e),a
         sub     b,a                     ; knob - running; Z when they agree
         move    #>$949c,b               ; +1/220.5 a sample: duck
         move    #>$ff6b64,y1            ; -1/220.5 a sample: recover
         teq     y1,b
-        move    b,x:(r7+$13)
+        move    b,x:(r7+$0f)
 
 ; shift flag: 1 in MODE 1 and 2. Resolved at block setup with the ring flag.
         move    x:(r7+$22),a
@@ -274,7 +271,7 @@ lf_ringf:
         move    b,y1
         mpy     x0,y1,a
         add     y0,a
-        move    a,x:(r7+$28)            ; the target; $29 glides to it
+        move    a,x:(r7+$16)            ; the target; $29 glides to it
 
 ; ---- LPF -> the shelf's corner and depth, from our own table ------------
 ; A first-order high shelf of our own (the loop below): unity at DC, 1/4
@@ -347,7 +344,7 @@ lf_ringf:
         move    b,y1
         mpy     x0,y1,a                 ; frac * (inc[k+1] - inc[k])
         add     y0,a
-        move    a,x:(r7+$16)            ; the rate's target; $17 glides to it
+        move    a,x:(r7+$11)            ; the rate's target; $17 glides to it
 
 ; ---- FREQ -> carrier step, SIX OCTAVES, EXPONENTIAL ----------------------
 ; The MF-102's ranges are 2-130 Hz and 60-4000 Hz, both six octaves, so the
@@ -529,11 +526,11 @@ lf_fwd:
         bsr     lf_gset
         move    x0,x:(r7+$0a)
         move    x1,x:(r7+$0b)
-        move    x:(r7+$16),y0
-        move    x:(r7+$17),x0
+        move    x:(r7+$11),y0
+        move    x:(r7+$10),x0
         bsr     lf_gset
-        move    x0,x:(r7+$17)
-        move    x1,x:(r7+$16)
+        move    x0,x:(r7+$10)
+        move    x1,x:(r7+$11)
 
 ; ---- sample loop ----------------------------------------------------------
         move    #>$1,n0
@@ -555,23 +552,17 @@ lf_fwd:
         move    #>$2,n3                 ; r3: in-use slot to in-use slot
         move    #>$ffffff,m3
         move    #>$ffffff,m4
+; r5 = BRR_M (the ptable + 258) for the whole loop; read as p:(r5+n5)
+        move    x:(r7+$25),a
+        add     #>$102,a
+        move    a1,r5
         do      n7,>lf_end
-
-; park the dry pair (v, the modulated signal, is written by whichever
-; modulator runs: the ring and shift flags are exact complements)
-        move    x:(r0),x1
-        move    x1,x:(r7+$33)
-        move    x:(r0+n0),x1
-        move    x1,x:(r7+$34)
-
-; The continuous page-1 knobs glide to the block's values (lf_gset's
-; per-block step, added here each sample; about 1.5 ms), so a turned knob or
-; an LFO sweeps instead of stepping at the block rate: FREQ's carrier step, MIX, GAIN, FDBK and
-; AMPH's offset. Here, before the fork, because both modulators read them.
-; The seven glides lf_gset steps (MIX, GAIN, FDBK, AMPH, LPF c and kd, the
-; carrier step) sit in pairs, in use then step, at $00..$0d: r4 walks the
-; pairs reading, r3 trails writing each new in-use value (n3 = 2), and every
-; store rides an add as a parallel move, alternating a and b.
+; The continuous knobs glide to the block's values (lf_gset's per-block step,
+; added here each sample; about 1.5 ms), so a turned knob or an LFO sweeps
+; instead of stepping at the block rate. In use then step, at $00..$0d: r4
+; walks the pairs reading, r3 trails writing each new in-use value (n3 = 2),
+; and every store rides an add, alternating a and b. Both pointers carry on
+; from $0e after the modulator.
         move    r7,r4
         move    r7,r3
         move    x:(r4)+,b               ; MIX in use
@@ -597,160 +588,113 @@ lf_fwd:
         move    b,x:(r3)+n3             ; carrier' stored
         move    b,y0                    ; the step in use, for whichever modulator
 
-; MODEFORK_BEGIN -- cycle_count.py: RING and SHIFT are MUTUALLY EXCLUSIVE.
-; Without these markers the tool sums both and prices a whole engine that
-; can never run on the same sample. BEGIN..first MID is the dispatch.
-        nop
-; MODEFORK_MID -- alternative 1: RING
-; ---- MODULATOR: ring mod, MODE 0 only ------------------------------------
-; Forward branch, and it SKIPS work, so the word span is still the worst-case
-; cycle count. In MODE 1/2 the carrier does not advance either -- there is no
-; continuity to preserve when nothing reads it, and the shifter has its own
-; oscillator.
-        move    x:(r7+$27),a            ; ring flag
+; MODEFORK_BEGIN
+; ---- RING or SHIFT: both arms leave v L in x0 and v R in x1 (limited). The
+; dry pair is read in place from x:(r0), which nothing writes until the end.
+        move    x:(r7+$27),a
         tst     a
-        beq     lf_nomod
-
+        beq     lf_shift
+; MODEFORK_MID
+; ---- MODULATOR: ring mod, MODE 0 -----------------------------------------
 ; carrier: WarpFold's parabolic sine 4*p*(1-|p|) on a phase wrapped by A1
-; extraction -- continuous at the wrap, exact +/-1 peaks.
-        move    x:(r7+$1c),a            ; phase; y0 = the step, glided
+; extraction -- continuous at the wrap, exact +/-1 peaks. R reads the same
+; shape at p + AMPH. L in a, R in b, side by side.
+        move    x:(r7+$1f),a
         add     y0,a
-        move    a1,x0                   ; p, wrapped
-        move    x0,x:(r7+$1c)
-        move    x0,a                    ; clean
-        abs     a
-        move    #$80,y1                  ; -1.0 (short immediate: bits 23-16)
-        add     y1,a                    ; |p| - 1
-        neg     a                       ; t = 1 - |p|
-        move    a,y1
-        mpy     x0,y1,a                 ; p*t
-        asl     #$2,a,a                 ; carrier L = 4*p*t
-        move    a,y1
-        move    x:(r7+$33),x0           ; dry L
-        mpy     x0,y1,a
-        move    a,x0
-        move    x:(r7+$02),y1           ; GAIN/4, glided
-        mpy     x0,y1,a
-        asl     #$2,a,a                 ; x GAIN; the store limits
-        move    a,x:(r7+$35)            ; v L
-
-; the R carrier is the same shape read at p + AMPH; at AMPH=0 the offset is
-; zero and the two are identical, so this costs cycles rather than a branch
-        move    x:(r7+$1c),a
-        move    x:(r7+$06),x0           ; amph offset, glided
-        add     x0,a
-        move    a1,x0                   ; pR, wrapped
+        move    x:(r7+$06),y1
+        move    a1,x0
+        move    x0,x:(r7+$1f)
         move    x0,a
+        move    x0,b
+        add     y1,b
+        move    #$80,y1
+        move    b1,x1
+        move    x1,b
         abs     a
-        move    #$80,y1                  ; (short immediate: bits 23-16)
+        abs     b
         add     y1,a
+        add     y1,b
         neg     a
-        move    a,y1
-        mpy     x0,y1,a
-        asl     #$2,a,a                 ; carrier R
-        move    a,y1
-        move    x:(r7+$34),x0           ; dry R
-        mpy     x0,y1,a
-        move    a,x0
-        move    x:(r7+$02),y1           ; GAIN/4, glided
-        mpy     x0,y1,a
+        neg     b
+        move    a,y0
+        mpy     y0,x0,a           b,y0
+        mpy     x1,y0,b
         asl     #$2,a,a
-        move    a,x:(r7+$36)            ; v R
-lf_nomod:
-
-
-; MODEFORK_MID -- alternative 2: SHIFT (the expensive one: 16 allpass
-; sections and two sines, against the ring's single carrier)
+        asl     #$2,b,b
+        move    a,y0
+        move    x:(r0)+,x0
+        mpy     y0,x0,a           b,y0
+        move    x:(r0)-,x0
+        mpy     y0,x0,b
+        move    x:(r7+$02),y1
+        move    a,x0
+        mpy     x0,y1,a           b,x0
+        mpy     x0,y1,b
+        asl     #$2,a,a
+        asl     #$2,b,b
+        move    a,x0
+        move    b,x1
+        bra     lf_join
+; MODEFORK_MID
+lf_shift:
 ; ---- MODULATOR: frequency shifter, MODE 1 (DOWN) and 2 (UP) --------------
-; STEREO: two independent Hilbert pairs, one shared oscillator. BodeShift
-; computes its analytic pair on (L+R)/4 and gets away with it because WIDE
-; derives its stereo from the two DIRECTIONS; with WIDE dropped a mono wet
-; would put every shifted partial dead centre and collapse the image
-; entirely at MIX=127. So each channel gets its own chain A and chain B.
-; Ring mod needs none of this -- one carrier multiplies both channels and
-; the image survives untouched.
-        move    x:(r7+$32),a            ; shift flag
-        tst     a
-        beq     lf_noshift
-
+; STEREO: two independent Hilbert pairs, one shared oscillator, so the image
+; survives at MIX=127.
 ; in = 0.5*dry + fdbk*lastwet, per channel. The x2 that forms the wet is
 ; INSIDE the loop, so the loop gain is 2*fdbk, not fdbk: 0.8 at the cap.
 ; The Hilbert pair cannot shift DC or Nyquist (every section is -1 at
-; z = +-1, so I/Q collapses to 0 degrees there and DC comes back as a
-; carrier-rate tone with sqrt(2) the amplitude, and back again), so the
-; worst two-pass gain is (2 fdbk)^2 sqrt(2): 0.905 at 0.40. At the old 0.45
-; it was 1.15, and FDBK 124-127 at FREQ about 56-72 in HIGH self-oscillated
-; up to the limiter (#825).
-        move    x:(r7+$33),a            ; dry L
-        asr     #$1,a,a
-        move    x:(r7+$3b),x0           ; lastwet L
-        move    x:(r7+$04),y1           ; fdbk, glided
+; z = +-1), so the worst two-pass gain is (2 fdbk)^2 sqrt(2): 0.905 at 0.40.
+; At the old 0.45 it was 1.15, and FDBK 124-127 self-oscillated (#825).
+        move    x:(r7+$04),y1
+        move    x:(r0)+,a
+        asr     a                 x:(r0)-,b
+        asr     b
+        move    x:(r7+$3b),x0
         mac     x0,y1,a
+        move    x:(r7+$3c),x1
+        mac     y1,x1,b
         move    a,x:(r7+$3d)
-        move    x:(r7+$34),a            ; dry R
-        asr     #$1,a,a
-        move    x:(r7+$3c),x0           ; lastwet R
-        mac     x0,y1,a                 ; y1 = fdbk still
-        move    a,x:(r7+$3e)
-
-; ---- the oscillator, ONCE for both channels ------------------------------
-        move    x:(r7+$1c),a            ; phase (shared with the ring mod --
-        add     y0,a                    ;  the two modes are exclusive)
+        move    b,x:(r7+$3e)
+; the oscillator, once for both channels: sin(pi*p) and, a quarter turn on,
+; cos, side by side. The parabola 4p(1-|p|) refined by the 0.775/0.225
+; correction: y = 4p(1-|p|), out = 0.225 y|y| + 0.775 y
+        move    x:(r7+$1f),a
+        add     y0,a
+        move    #$40,y1
         move    a1,x0
+        move    x0,x:(r7+$1f)
         move    x0,a
-        move    a,x:(r7+$1c)
-        move    x0,b                    ; the phase, kept across the sine (a, x0, x1, y1)
-; ---- sin(pi*p) for p in [-1,1), inline: BodeShift's, from WarpFold's carrier,
-; the parabola 4p(1-|p|) refined by the 0.775/0.225 correction; p and the
-; result in A
-        move    a,x1
+        move    x0,b
+        add     y1,b
+        move    #$80,y1
+        move    b1,x1
+        move    x1,b
         abs     a
-        move    #$80,x0                  ; (short immediate: bits 23-16)
-        add     x0,a                    ; |p| - 1
-        neg     a                       ; t = 1 - |p|
-        move    a,y1
-        move    x1,x0
-        mpy     x0,y1,a                 ; p*t
-        asl     #$2,a,a                 ; y = 4p(1-|p|)
-        move    a,x1
+        abs     b
+        add     y1,a
+        add     y1,b
+        neg     a
+        neg     b
+        move    a,y0
+        mpy     y0,x0,a           b,y0
+        mpy     x1,y0,b
+        asl     #$2,a,a
+        asl     #$2,b,b
         move    a,x0
-        abs     a
-        move    a,y1                    ; |y|
-        mpy     x0,y1,a                 ; y*|y|
-        move    a,x0
-        move    #>$1ccccd,y1            ; 0.225
-        mpy     x0,y1,a
-        move    x1,x0
-        move    #>$633333,y1            ; 0.775
+        abs     a                 b,x1
+        abs     b
+        move    a,y0
+        mpy     y0,x0,a           b,y0
+        mpy     x1,y0,b
+        move    #>$1ccccd,y1
+        move    a,y0
+        mpy     y1,y0,a           b,y0
+        mpy     y1,y0,b
+        move    #>$633333,y1
         mac     x0,y1,a
-        move    a,x:(r7+$2c)            ; sin
-        move    #$40,x0                  ; (short immediate: bits 23-16)
-        add     x0,b                    ; + a quarter turn
-        move    b1,x0
-        move    x0,a
-; ---- the same sine, a quarter turn on: cos ----
-        move    a,x1
-        abs     a
-        move    #$80,x0                  ; (short immediate: bits 23-16)
-        add     x0,a                    ; |p| - 1
-        neg     a                       ; t = 1 - |p|
-        move    a,y1
-        move    x1,x0
-        mpy     x0,y1,a                 ; p*t
-        asl     #$2,a,a                 ; y = 4p(1-|p|)
-        move    a,x1
-        move    a,x0
-        abs     a
-        move    a,y1                    ; |y|
-        mpy     x0,y1,a                 ; y*|y|
-        move    a,x0
-        move    #>$1ccccd,y1            ; 0.225
-        mpy     x0,y1,a
-        move    x1,x0
-        move    #>$633333,y1            ; 0.775
-        mac     x0,y1,a
-        move    a,x:(r7+$2d)            ; cos
-
+        mac     y1,x1,b
+        move    a,x:(r7+$2c)
+        move    b,x:(r7+$2d)
 ; ---- the four Hilbert chains ---------------------------------------------
 ; Each section is H(z) = (c - z^-2)/(1 - c z^-2), Olli Niemitalo's 90-degree
 ; allpass, so c = a^2:
@@ -868,221 +812,159 @@ lf_nomod:
         asl     a
         asl     b
         move    a,x:(r7+$3b)
-        move    a,x:(r7+$35)
         move    b,x:(r7+$3c)
-        move    b,x:(r7+$36)
-; (the sidebands, wet = 2*(I*cos + Q*sin), are formed right after each
-; channel's B chain above)
-lf_noshift:
+        move    a,x0
+        move    b,x1
+lf_join:
 ; MODEFORK_END
-
-; (LPF c and kd glide with the others, in the walk before the fork; kd still
-; lands on exactly 0 at LPF 127, lf_gset's snap)
-
 ; ---- the MODE duck, per sample: e moves one step toward its target -------
-; Floored at 0 by tmi, capped near 1 by the store's limiter.
-        move    x:(r7+$11),a            ; e
-        move    x:(r7+$13),x0           ; the step, signed
-        add     x0,a
-        move    #$00,x0                  ; (short immediate: bits 23-16)
-        tmi     x0,a
-        move    a,x:(r7+$11)
-        move    a,x0                    ; e as stored (the same limiting)
-        move    x:(r7+$00),y1           ; m, glided
-        mpy     x0,y1,b                 ; m*e
-        move    y1,a
-        sub     b,a                     ; m*(1-e): exactly m at e = 0
-        move    a,y1                    ; held in y1 for both channels (limited,
-                                        ;  as the old park in $14 was)
-
+; Floored at 0 by tmi, capped near 1 by the store's limiter. y1 = m*(1-e),
+; exactly m at e = 0.
+        move    x:(r4)+,a
+        move    x:(r4)+,y0
+        add     y0,a
+        move    #$00,y0
+        tmi     y0,a
+        move    x:(r7+$00),y1
+        move    a,x:(r3)+n3
+        move    a,y0
+        mpy     y1,y0,b
+        tfr     y1,a
+        sub     b,a
 ; ---- MIX: crossfade the MODULATOR against the dry, HERE ------------------
-; MIX is the modulator's depth, NOT a global wet/dry -- it sits between the
-; ring/shift stage and the reduction stage, so SRR and BRR run on the result
-; UNCONDITIONALLY and stay live at MIX=0. That is how stock LO-FI works: AMD
-; crossfades the ring mod while SRR and BRR are always in circuit.
+; MIX is the modulator's depth, NOT a global wet/dry: SRR and BRR run on the
+; result UNCONDITIONALLY and stay live at MIX=0, as stock LO-FI's do.
 ;   out = dry + m*(v - dry), the halve/double straddle keeping the difference
 ;   inside the accumulator when v and dry have opposite signs.
-; ⚠️ There is therefore NO single-knob bypass. A passthrough is MIX 0 AND
-; SRR 0 AND BRR 0 -- still the default state, so a freshly selected LOFI2 is
-; transparent, but the null test needs all three at zero.
-        move    x:(r7+$35),a            ; v L
-        move    x:(r7+$33),b            ; dry L
-        sub     b,a
-        asr     #$1,a,a
+; There is therefore NO single-knob bypass: MIX 0, SRR 0 and BRR 0 together.
+        tfr     x1,b              x:(r0)+,y0
+        move    a,y1
+        tfr     x0,a              x:(r0)-,x1
+        sub     y0,a
+        sub     x1,b
+        asr     a
+        asr     b
         move    a,x0
-        mpy     x0,y1,a                 ; y1 = m*(1-e)
-        asl     #$1,a,a
-        add     b,a
-        move    a,x:(r7+$35)
-
-        move    x:(r7+$36),a            ; v R
-        move    x:(r7+$34),b            ; dry R
-        sub     b,a
-        asr     #$1,a,a
-        move    a,x0
-        mpy     x0,y1,a                 ; y1 = m*(1-e) still
-        asl     #$1,a,a
-        add     b,a
-        move    a,x:(r7+$36)
-
-; ---- SRR: glide the rate, advance the phase, latch the MODULATED pair ---
-; The rate glides by lf_gset's per-block step, added every sample (about
-; 1.5 ms), so a turned knob never steps at the block rate.
-        move    x:(r7+$17),b           ; the rate in use
-        move    x:(r7+$16),x0           ; this block's step (target)
-        add     x0,b
-        move    b,x:(r7+$17)
-        move    b,x0                    ; inc (the same limiting as the store)
-        move    x:(r7+$1b),b            ; phase, 0 .. < $400000
-        add     x0,b                    ; phase + inc
-        move    #$40,x1                  ; (short immediate: bits 23-16)
-        move    b,a
-        sub     x1,a                    ; >= 0: it wrapped
+        mpy     x0,y1,a           b,x0
+        mpy     x0,y1,b
+        asl     a
+        asl     b
+        add     y0,a
+        add     x1,b
         move    a,y0
-        tge     y0,b                    ; wrapped: phase - 1.0
-        move    b,x:(r7+$1b)
-; The latch, branch-free: the one compare above drives all three Tccs, and
-; only moves sit between them (AGENTS.md, the shared-compare trap).
-        move    x:(r7+$19),b
-        move    x:(r7+$35),y1           ; latch v, not the dry
-        tge     y1,b
-        move    b,x:(r7+$19)
-        move    x:(r7+$1a),b
-        move    x:(r7+$36),y1
-        tge     y1,b
-        move    b,x:(r7+$1a)
-
+        move    b,x1
+; ---- SRR: glide the rate, advance the phase, latch the MODULATED pair ---
+; y0/x1 = the modulated pair. The one compare drives all three Tccs, and only
+; moves sit between them (AGENTS.md, the shared-compare trap).
+        move    x:(r4)+,a
+        move    x:(r4)+,x0
+        add     x0,a              x:(r4)+,b
+        move    #$40,y1
+        move    a,x:(r3)+n3
+        move    a,x0
+        add     x0,b
+        tfr     b,a
+        sub     y1,a
+        tge     a,b
+        move    x:(r4)+,a
+        tge     y0,a
+        move    b,x:(r3)+
+        move    x:(r4)+,b
+        tge     x1,b
+        move    a,x:(r3)+
+        move    b,x:(r3)+
+        move    a,x0
+        move    b,x1
 ; ---- BRR: glide E, then the shift and the mantissa pair, once a sample ---
 ; E moves 1/64 of the way to its target each sample and snaps to it when
-; that step rounds to nothing (Modulation's mo_glide). The step is reloaded
-; through a register before the test: `asr` leaves a remainder in a0 and Z
-; needs all 56 bits clear (AGENTS.md).
-; Inline, and the one glide NOT on lf_gset's per-block ramp: E is the
-; exponent of a step that is mostly noise, so its trajectory is kept exactly
-; as it was (verify_lofi2's BRR turn is measured against it).
-        move    x:(r7+$28),y0           ; E target
-        move    x:(r7+$29),x0           ; E in use
-        move    y0,a
-        sub     x0,a
+; that step rounds to nothing. The step is reloaded through a register
+; before the test: `asr` leaves a remainder in a0 and Z needs all 56 bits.
+; The one glide NOT on lf_gset's per-block ramp: E is the exponent of a step
+; that is mostly noise, so its trajectory is kept exactly as it was.
+; x0/x1 = held L/R, kept for the E = 0 path.
+        move    x:(r4)+,b
+        move    x:(r4)+,y0
+        tfr     y0,a
+        sub     b,a
         asr     #$6,a,a
-        move    a,x1
-        move    x0,b
-        add     x1,b
-        move    x1,a                    ; reloaded: Z needs all 56 bits clear
+        move    a,y1
+        add     y1,b
+        tfr     y1,a
         tst     a
         teq     y0,b
-        move    b,x:(r7+$29)
-; n = whole bits (a variable shift), j = the fraction to 1/128 bit
+        move    b,x:(r3)+n3
         move    b,a
+; n = whole bits (a variable shift, y0), j = the fraction to 1/128 bit.
+; r5 = BRR_M: m = M[j] = 2^-(j/128); 1/(2m) = M[128-j], its index in n5 while
+; the first products run, so neither table read waits for its address.
         asr     #$a,a,a
         and     #>$7f,a
-        move    a1,x1                   ; j
-        move    x:(r7+$25),a            ; the ptable's base: BRR_M at +258
-        add     #>$102,a
-        add     x1,a
-        move    a1,r5
-        move    p:(r5),y0               ; m = M[j] = 2^-(j/128), (0.5, 1]
-        move    y0,x:(r7+$2a)
-        move    x:(r7+$25),a
-        add     #>$182,a
-        sub     x1,a
-        move    a1,r5
-        move    p:(r5),y0               ; r = M[128-j] = 2^(j/128)/2 = 1/(2m)
-        move    y0,x:(r7+$2b)
-        move    b,a                     ; b = E still
+        move    a1,y1
+        move    y1,n5
+        move    b,a
         asr     #$11,a,a
-        move    a1,y0                   ; n, in y0 for both channels
-
-; ---- L: quantise the held sample and write it out ------------------------
-; out = dry + m*(wet - dry). The halve/double straddle keeps the difference
-; inside the accumulator when wet and dry have opposite signs.
-        move    x:(r7+$19),x0           ; held L
-        move    x0,x1                   ; kept for the E = 0 path
-        move    x:(r7+$2a),y1           ; m
-        mpy     x0,y1,a                 ; x * 2^-frac
-        asr     y0,a,a                  ; * 2^-n (y0 = n)
-        rnd     a                       ; to the nearest step
+        move    #>$80,b
+        sub     y1,b
+        move    a1,y0
+        move    p:(r5+n5),y1
+; quantise: round(x * 2^-E) * 2^E, the mantissa and then the whole shift
+        mpy     x0,y1,a           b1,n5
+        mpy     y1,x1,b
+        asr     y0,a,a
+        asr     y0,b,b
+        rnd     a
+        rnd     b
         asl     y0,a,a
-        move    a,x0
-        move    x:(r7+$2b),y1           ; 1/(2m)
-        mpy     x0,y1,b
-        asl     #$1,b,b                 ; back by 2^frac: exactly unity gain
-                                        ; E = 0: the held sample (x1), untouched
-        move    x:(r7+$29),a
+        asl     y0,b,b
+        move    p:(r5+n5),y1
+        move    a,y0
+        mpy     y1,y0,a           b,y0
+        mpy     y1,y0,b
+        asl     a
+        asl     b
+        move    a,y0
+; E = 0: the held sample, untouched
+        move    x:(r7+$15),a
         tst     a
+        move    y0,a
+        teq     x0,a
         teq     x1,b
-
-; ---- L: the shelf, LAST in the chain -------------------------------------
+; ---- the shelf, LAST in the chain ----------------------------------------
 ;   ap[n] = c*ap[n-1] + x[n-1] - c*x[n]      a first-order allpass
 ;   y     = x - kd*(x - ap)/2                 = (5/8)x + (3/8)ap at kd = 3/4
 ; At DC ap = x (y = x); at Nyquist ap = -x (y = x/4). kd = 0 is y = x exactly.
-; The allpass keeps the bits its store drops (a0) and adds them back the
+; The allpass keeps the bits its store drops (a0/b0) and adds them back the
 ; next sample: first-order error feedback, so the rounding error is
 ; high-passed and cannot pile up into a dead band when c is near 1.
-        move    b,x1                    ; x[n], the BRR output (limited)
-        clr     a
-        move    x:(r7+$0e),a0           ; last sample's dropped bits
-        move    x:(r7+$08),y1           ; c, smoothed
-        move    x1,x0
-        mac     -x0,y1,a                ; - c*x[n]
-        move    x:(r7+$12),x0           ; x[n-1]
-        add     x0,a
-        move    x:(r7+$20),x0           ; ap[n-1]
-        mac     x0,y1,a                 ; ap[n], 48 bits
-        move    a0,x:(r7+$0e)
-        move    x1,x:(r7+$12)           ; x[n-1] <- x[n]
-        move    a,x:(r7+$20)            ; ap[n-1] <- ap[n] (limited)
-        move    a,x0
-        move    x1,a
-        sub     x0,a                    ; x - ap
-        asr     a                       ; /2
-        move    a,x0
-        move    x:(r7+$0a),y1           ; kd, smoothed
-        move    x1,a
-        mac     -x0,y1,a
-        move    a,x:(r0)
-
-; ---- R: the same ---------------------------------------------------------
-        move    x:(r7+$1a),x0           ; held R
-        move    x0,x1
-        move    x:(r7+$2a),y1
-        mpy     x0,y1,a
-        asr     y0,a,a
-        rnd     a
-        asl     y0,a,a
-        move    a,x0
-        move    x:(r7+$2b),y1
-        mpy     x0,y1,b
-        asl     #$1,b,b
-        move    x:(r7+$29),a
-        tst     a
-        teq     x1,b
-
-; ---- R: the same shelf, its own state ----------------------------------
-        move    b,x1
-        clr     a
-        move    x:(r7+$0f),a0
+; x0/x1 = x[n] L/R. The two output stores step r0 to the next frame.
+        clr     a                 a,x0
+        clr     b                 b,x1
+        move    x:(r4)+,a0
+        move    x:(r4)+,b0
         move    x:(r7+$08),y1
-        move    x1,x0
-        mac     -x0,y1,a
-        move    x:(r7+$26),x0
-        add     x0,a
-        move    x:(r7+$38),x0
-        mac     x0,y1,a
-        move    a0,x:(r7+$0f)
-        move    x1,x:(r7+$26)
-        move    a,x:(r7+$38)
-        move    a,x0
-        move    x1,a
-        sub     x0,a
-        asr     a
-        move    a,x0
+        mac     -x0,y1,a          x:(r4)+,y0
+        mac     -y1,x1,b
+        add     y0,a              x:(r4)+,y0
+        add     y0,b              x:(r4)+,y0
+        mac     y1,y0,a           x:(r4)+,y0
+        mac     y1,y0,b
         move    x:(r7+$0a),y1
-        move    x1,a
-        mac     -x0,y1,a
-        move    a,x:(r0+n0)
-
-        lua     (r0+$2),r0              ; the frame advance: one stereo frame, n0 stays 1
+        move    a,y0
+        move    a0,x:(r3)+
+        tfr     x0,a              b0,x:(r3)+
+        sub     y0,a              x0,x:(r3)+
+        asr     a                 x1,x:(r3)+
+        move    y0,x:(r3)+
+        move    a,y0
+        tfr     x0,a              b,x0
+        mac     -y1,y0,a          x0,x:(r3)+
+        tfr     x1,b
+        sub     x0,b              a,x:(r0)+
+        asr     b
+        move    b,y0
+        tfr     x1,b
+        mac     -y1,y0,b
+        move    b,x:(r0)+
 lf_end:
         nop
 ; the ring's place, and the linear modes back for whoever runs next
@@ -1091,7 +973,6 @@ lf_end:
         move    #>$ffffff,m2
         move    #>$ffffff,m6
         rts
-
 ; ---------------------------------------------------------------------------
 ; lf_gset: one glide's step for this block. In: y0 = target, x0 = the value
 ; in use. Out: x1 = the per-sample step, (target - in use) * K with
