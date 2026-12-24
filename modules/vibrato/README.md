@@ -109,9 +109,17 @@ block-based:
 - **Memory**: two 1,024-word lines (L at the allocator base, R at +$400), AGU
   modulo rings (every FX1 and FX2 base is 1024-aligned, the shared window's
   included); the r7 block's $00..$1f; a 103-word table (INC, PERW, DEV8,
-  33 words each, and the four FAC words). Code 563 words.
+  33 words each, and the four FAC words). Code 583 words.
 
 ## Load
+
+By the cycle model (`tools/build/interlock_scan.py vibrato --sweep`) an
+instance costs 99 cycles a sample at its dearest, 2.2 % of a core: about 48 in
+the sample loop and 51 of per-block work spread over 16 samples. The loop reads
+no r7 word: the two delays and the MIX run live in address registers (`r6`,
+`r4`, `r2`) and step there, and `r1` and `r3` walk the lines as modulo rings.
+All eight address registers are in use, so a value added to the loop goes in
+`y0` or in memory. The figures below are from a heavier version of the loop.
 
 No selectable configuration of VIBRATO alone can overload a core: its
 worst, eight instances on one core (SLOTS = FX1+FX2), measured 63.0 % of a
