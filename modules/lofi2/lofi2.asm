@@ -57,20 +57,16 @@
 ;     $29 BRR E in use (the one per-sample one-pole, toward $28, the target)
 ;     $0e/$0f the shelf allpass's dropped bits, L/R
 ;     $20/$12 the shelf's ap[n-1] and x[n-1], L    $38/$26 the same, R
-;     $39/$3a aPrev L/R (chain A delayed)   $3b/$3c lastwet L/R (the feedback tap)
-;     $37 the Hilbert chains' parity half, $40 or $60
+;     $3b/$3c lastwet L/R (the feedback tap)
+;     $37 r1/r2, the Hilbert ring's place, across blocks
 ;   per block:
 ;     $21 range   $22 mode   $25 ptable base   $27 ring flag   $32 shift flag
 ;   per sample:
 ;     $2a m, $2b 1/(2m) -- BRR's step pair   $2c sin  $2d cos
 ;     $33 dry L   $34 dry R   $35 v L   $36 v R   $3d/$3e chain inputs L/R
 ;   free: $14 $18 $1d-$1f $23 $24 $2e-$31 $3f $80-$83
-;   the four Hilbert chains: each section is an allpass in z^-2, so even and
-;   odd samples run independent state. $40-$5f is one parity's half, $60-$7f
-;   the other's, toggled each sample ($37); within a half, 16 sections x
-;   [y[n-2], x[n-2]] in chain order A-L, B-L, A-R, B-R. r1 reads each pair;
-;   r2 writes x[n-2] <- in in the sub's parallel slot, then y[n-2] <- y[n]
-;   and on to the next section's X slot (n2 = 3). Do not reorder.
+;   $40-$67 the four Hilbert chains' state, a ring of two parity halves;
+;   $68-$6f their coefficients, written by init (see the chains below)
 ;   $84..$8a is host-owned: nothing there survives across calls, and
 ;   LOFI2 uses none of it (CHIP.md section 5).
 ; ---- boot garbage --------------------------------------------------------
@@ -114,9 +110,36 @@ lfiniz:
 ; SRR's rate starts at 1.0 (a latch every sample) and glides to the knob's
         move    #$40,x0                  ; (short immediate: bits 23-16)
         move    x0,x:(r7+$17)
-; the Hilbert chains start on the even half
-        move    #>$40,x0
-        move    x0,x:(r7+$37)
+; the Hilbert chains' coefficients (c = a^2), chain A's four and then B's,
+; and the ring's start
+        move    r7,r5
+        move    #>$68,n5
+        move    #>$ffffff,m5
+        nop
+        nop
+        move    (r5)+n5
+        nop
+        nop
+        nop
+        move    #>$3d5d02,x0
+        move    x0,x:(r5)+
+        move    #>$7027ed,x0
+        move    x0,x:(r5)+
+        move    #>$7d0126,x0
+        move    x0,x:(r5)+
+        move    #>$7fae0e,x0
+        move    x0,x:(r5)+
+        move    #>$14b481,x0
+        move    x0,x:(r5)+
+        move    #>$5dd3e4,x0
+        move    x0,x:(r5)+
+        move    #>$790138,x0
+        move    x0,x:(r5)+
+        move    #>$7ecbf4,x0
+        move    x0,x:(r5)+
+        move    r7,a
+        add     #>$40,a
+        move    a1,x:(r7+$37)
         rts
 
 proc:
@@ -514,10 +537,21 @@ lf_fwd:
 
 ; ---- sample loop ----------------------------------------------------------
         move    #>$1,n0
-        move    x:(r7+$37),n1           ; the Hilbert chains' parity half, $40 or $60
-        move    #>$3,n2                 ; r2's stride: a section's Y slot to the next X slot
-        move    #>$ffffff,m1            ; r1/r2 walk linearly, whatever the
-        move    #>$ffffff,m2            ;  effect before us left in m1/m2
+; the Hilbert ring: r1 reads and r2 writes, both from where the last block left
+; them; n1/n2 reach the other half's I pair; r6 rings round the coefficients
+        move    x:(r7+$37),r1
+        move    x:(r7+$37),r2
+        move    #>$27,m1
+        move    #>$27,m2
+        move    #>$8,n1
+        move    #>$9,n2
+        move    r7,r6
+        move    #>$68,n6
+        move    #>$ffffff,m6
+        nop
+        nop
+        move    (r6)+n6
+        move    #>$7,m6
         move    #>$2,n3                 ; r3: in-use slot to in-use slot
         move    #>$ffffff,m3
         move    #>$ffffff,m4
@@ -718,187 +752,125 @@ lf_nomod:
         move    a,x:(r7+$2d)            ; cos
 
 ; ---- the four Hilbert chains ---------------------------------------------
-; POINTER-WALKED, not displacement-addressed: an ALU op can carry a memory
-; move in the same word, but only with (rn) addressing -- never with
-; r7+displacement. That is the whole reason BodeShift's sections cost what
-; they do (21 words against 6 here).
-;
-; PARITY-SPLIT STATE. Each section is H(z) = (c - z^-2)/(1 - c z^-2):
+; Each section is H(z) = (c - z^-2)/(1 - c z^-2), Olli Niemitalo's 90-degree
+; allpass, so c = a^2:
 ;   y[n] = c*(x[n] + y[n-2]) - x[n-2]
-; Olli Niemitalo's 90-degree allpass section, so c = a^2. His published
-; values are the a's (chain A 0.6923877778065, 0.9360654322959,
-; 0.9882295226860, 0.9987488452737; chain B 0.4021921162426,
-; 0.8561710882420, 0.9722909545651, 0.9952884791278); loading a unsquared
-; bends the I/Q difference off 90 degrees and costs some 30 dB of image
-; rejection at 3-5 kHz. verify_lofi2 gates the image across the band.
-; Only the n-2 values are read, so even and odd samples are two independent
-; recursions. Each parity keeps its own [y[n-2], x[n-2]] per section, and a
-; sample overwrites its own pair with [y[n], x[n]], which are exactly what
-; the same parity reads two samples later. Half the state traffic of a
-; single shifting set, and the same arithmetic in the same order: the
-; output is bit-identical to the four-word layout it replaced (12 Oct 2026).
-; The halves are $40-$5f and $60-$7f; n1 holds this sample's ($37 across
-; blocks, since a block can be split to an odd length).
+; His published values are the a's (chain A 0.6923877778065, 0.9360654322959,
+; 0.9882295226860, 0.9987488452737; chain B 0.4021921162426, 0.8561710882420,
+; 0.9722909545651, 0.9952884791278); loading a unsquared bends the I/Q
+; difference off 90 degrees and costs some 30 dB of image rejection at 3-5
+; kHz. verify_lofi2 gates the image across the band.
 ;
-; ONE setup covers all four chains: they sit contiguously within the half in
-; the order they run, so the pointers walk the half once per sample.
-; ⚠️ Anything inserted between the chains must therefore leave r1 and r2
-; alone.
-; $40 is past lua's -64..63 displacement (`lua (r7+$40)` assembles to
-; r7-$40; AGENTS.md), so the base is r7 + n1.
-        move    r7,r1
-        move    n1,a                    ; the other half next sample: $40 <-> $60
-        move    #>$20,x0                ; (these two fill r1's wait before the step)
-        move    (r1)+n1                 ; this sample's parity half (n1 not flipped yet)
-        move    r1,r2
-        eor     x0,a                    ; EOR in the register form (stock uses eor x0,b /
-                                        ; x1,b; stock has no EOR #imm site, #704 review)
-        move    (r2)+                   ; r2 writes from section 0's X slot
-        move    a1,n1                   ; the flip, for the next sample
-
-        move    x:(r7+$3d),x1          ; chain A-L input
-; ---- chain A-L section 0: allpass, c = a^2 = 0.4794008348558 ----
-        move    #>$3d5d02,y1
-        mpy     y1,x1,a   x:(r1)+,x0    ; a = c*in       ; x0 = y[n-2]
-        mac     x0,y1,a   x:(r1)+,x0    ; += c*y[n-2]    ; x0 = x[n-2]
-        sub     x0,a      x1,x:(r2)-    ; a = y[n]       ; x[n-2] slot <- in
-        move    a,x:(r2)+n2             ; y[n-2] slot <- y[n]; r2 to the next X slot
-        move    a,x1
-; ---- chain A-L section 1: allpass, c = a^2 = 0.8762184935393 ----
-        move    #>$7027ed,y1
-        mpy     y1,x1,a   x:(r1)+,x0    ; a = c*in       ; x0 = y[n-2]
-        mac     x0,y1,a   x:(r1)+,x0    ; += c*y[n-2]    ; x0 = x[n-2]
-        sub     x0,a      x1,x:(r2)-    ; a = y[n]       ; x[n-2] slot <- in
-        move    a,x:(r2)+n2             ; y[n-2] slot <- y[n]; r2 to the next X slot
-        move    a,x1
-; ---- chain A-L section 2: allpass, c = a^2 = 0.9765975895082 ----
-        move    #>$7d0126,y1
-        mpy     y1,x1,a   x:(r1)+,x0    ; a = c*in       ; x0 = y[n-2]
-        mac     x0,y1,a   x:(r1)+,x0    ; += c*y[n-2]    ; x0 = x[n-2]
-        sub     x0,a      x1,x:(r2)-    ; a = y[n]       ; x[n-2] slot <- in
-        move    a,x:(r2)+n2             ; y[n-2] slot <- y[n]; r2 to the next X slot
-        move    a,x1
-; ---- chain A-L section 3: allpass, c = a^2 = 0.9974992559355 ----
-        move    #>$7fae0e,y1
-        mpy     y1,x1,a   x:(r1)+,x0    ; a = c*in       ; x0 = y[n-2]
-        mac     x0,y1,a   x:(r1)+,x0    ; += c*y[n-2]    ; x0 = x[n-2]
-        sub     x0,a      x1,x:(r2)-    ; a = y[n]       ; x[n-2] slot <- in
-        move    a,x:(r2)+n2             ; y[n-2] slot <- y[n]; r2 to the next X slot
-        move    a,x1
-; I is chain A's output delayed one sample
-        move    x:(r7+$39),x0           ; I_L = aPrev L
-        move    x1,x:(r7+$39)
-        move    x:(r7+$2d),y1           ; cos
-        mpy     x0,y1,b                 ; I*cos: b is free while the chains run,
-        move    b,y0                    ;  and y0 is untouched by them (limited, as
-        move    x:(r7+$3d),x1          ;  the old park was); chain B-L input
-; ---- chain B-L section 0: allpass, c = a^2 = 0.1617584983677 ----
-        move    #>$14b481,y1
-        mpy     y1,x1,a   x:(r1)+,x0    ; a = c*in       ; x0 = y[n-2]
-        mac     x0,y1,a   x:(r1)+,x0    ; += c*y[n-2]    ; x0 = x[n-2]
-        sub     x0,a      x1,x:(r2)-    ; a = y[n]       ; x[n-2] slot <- in
-        move    a,x:(r2)+n2             ; y[n-2] slot <- y[n]; r2 to the next X slot
-        move    a,x1
-; ---- chain B-L section 1: allpass, c = a^2 = 0.7330289323415 ----
-        move    #>$5dd3e4,y1
-        mpy     y1,x1,a   x:(r1)+,x0    ; a = c*in       ; x0 = y[n-2]
-        mac     x0,y1,a   x:(r1)+,x0    ; += c*y[n-2]    ; x0 = x[n-2]
-        sub     x0,a      x1,x:(r2)-    ; a = y[n]       ; x[n-2] slot <- in
-        move    a,x:(r2)+n2             ; y[n-2] slot <- y[n]; r2 to the next X slot
-        move    a,x1
-; ---- chain B-L section 2: allpass, c = a^2 = 0.9453497003291 ----
-        move    #>$790138,y1
-        mpy     y1,x1,a   x:(r1)+,x0    ; a = c*in       ; x0 = y[n-2]
-        mac     x0,y1,a   x:(r1)+,x0    ; += c*y[n-2]    ; x0 = x[n-2]
-        sub     x0,a      x1,x:(r2)-    ; a = y[n]       ; x[n-2] slot <- in
-        move    a,x:(r2)+n2             ; y[n-2] slot <- y[n]; r2 to the next X slot
-        move    a,x1
-; ---- chain B-L section 3: allpass, c = a^2 = 0.9905991566845 ----
-        move    #>$7ecbf4,y1
-        mpy     y1,x1,a   x:(r1)+,x0    ; a = c*in       ; x0 = y[n-2]
-        mac     x0,y1,a   x:(r1)+,x0    ; += c*y[n-2]    ; x0 = x[n-2]
-        sub     x0,a      x1,x:(r2)-    ; a = y[n]       ; x[n-2] slot <- in
-        move    a,x:(r2)+n2             ; y[n-2] slot <- y[n]; r2 to the next X slot
-        move    a,x1
-        move    x1,x0                   ; Q_L
-        move    x:(r7+$2c),y1           ; sin
-        mpy     x0,y1,a                 ; Q*sin, the direction already in sin
-        add     y0,a                    ; + I*cos
-        asl     #$1,a,a                 ; the x2 undoing the input halving
-        move    a,x:(r7+$3b)            ; lastwet L, the feedback tap
-        move    a,x:(r7+$35)            ; v L
-
-        move    x:(r7+$3e),x1          ; chain A-R input
-; ---- chain A-R section 0: allpass, c = a^2 = 0.4794008348558 ----
-        move    #>$3d5d02,y1
-        mpy     y1,x1,a   x:(r1)+,x0    ; a = c*in       ; x0 = y[n-2]
-        mac     x0,y1,a   x:(r1)+,x0    ; += c*y[n-2]    ; x0 = x[n-2]
-        sub     x0,a      x1,x:(r2)-    ; a = y[n]       ; x[n-2] slot <- in
-        move    a,x:(r2)+n2             ; y[n-2] slot <- y[n]; r2 to the next X slot
-        move    a,x1
-; ---- chain A-R section 1: allpass, c = a^2 = 0.8762184935393 ----
-        move    #>$7027ed,y1
-        mpy     y1,x1,a   x:(r1)+,x0    ; a = c*in       ; x0 = y[n-2]
-        mac     x0,y1,a   x:(r1)+,x0    ; += c*y[n-2]    ; x0 = x[n-2]
-        sub     x0,a      x1,x:(r2)-    ; a = y[n]       ; x[n-2] slot <- in
-        move    a,x:(r2)+n2             ; y[n-2] slot <- y[n]; r2 to the next X slot
-        move    a,x1
-; ---- chain A-R section 2: allpass, c = a^2 = 0.9765975895082 ----
-        move    #>$7d0126,y1
-        mpy     y1,x1,a   x:(r1)+,x0    ; a = c*in       ; x0 = y[n-2]
-        mac     x0,y1,a   x:(r1)+,x0    ; += c*y[n-2]    ; x0 = x[n-2]
-        sub     x0,a      x1,x:(r2)-    ; a = y[n]       ; x[n-2] slot <- in
-        move    a,x:(r2)+n2             ; y[n-2] slot <- y[n]; r2 to the next X slot
-        move    a,x1
-; ---- chain A-R section 3: allpass, c = a^2 = 0.9974992559355 ----
-        move    #>$7fae0e,y1
-        mpy     y1,x1,a   x:(r1)+,x0    ; a = c*in       ; x0 = y[n-2]
-        mac     x0,y1,a   x:(r1)+,x0    ; += c*y[n-2]    ; x0 = x[n-2]
-        sub     x0,a      x1,x:(r2)-    ; a = y[n]       ; x[n-2] slot <- in
-        move    a,x:(r2)+n2             ; y[n-2] slot <- y[n]; r2 to the next X slot
-        move    a,x1
-        move    x:(r7+$3a),x0           ; I_R = aPrev R
-        move    x1,x:(r7+$3a)
-        move    x:(r7+$2d),y1           ; cos
-        mpy     x0,y1,b
+; SHARED STATE. A section's input is the previous section's output, so its
+; x[n-2] IS that section's y[n-2]: one word serves both. A chain keeps its
+; input and four outputs, five words, not eight.
+; PARITY. Only n-2 is read, so even and odd samples are independent. The
+; ring holds two halves of 20 words ($40-$53, $54-$67); m1 = m2 = 39 wraps
+; r1 and r2 round it, so each sample takes the other half with no setup.
+; r7 is $100-aligned, so $40 is a legal base for a modulo of 40.
+; A half, in the order the pointers walk it (r1 reads ahead of r2's writes):
+;   inL inR  y0L y0R  y1L y1R  y2L y2R  y3L y3R    chain A, then chain B
+; L AND R SIDE BY SIDE: one coefficient load a pair of sections, and each
+; channel's arithmetic fills the other's wait. Eight cycles a pair, no stall.
+; x0/x1 = the L/R word at n-2 (first x[n-2], then y[n-2]), y0 = the input in
+; hand, y1 = c, walked by r6 round its own ring of eight at $68 (m6 = 7).
+; Do not reorder; nothing else in the loop may move r1, r2 or r6.
+        move    x:(r6)+,y1
+        move    x:(r7+$3d),y0
+        move    x:(r1)+,x0
+        mpy     y1,y0,a           y0,x:(r2)+
+        move    x:(r7+$3e),y0
+        move    x:(r1)+,x1
+        mpy     y1,y0,b           y0,x:(r2)+
+        sub     x0,a              x:(r1)+,x0
+        mac     x0,y1,a
+        sub     x1,b              x:(r1)+,x1
+        mac     y1,x1,b           x:(r6)+,y1
+        move    a,y0
+        mpy     y1,y0,a           y0,x:(r2)+
         move    b,y0
-        move    x:(r7+$3e),x1          ; chain B-R input
-; ---- chain B-R section 0: allpass, c = a^2 = 0.1617584983677 ----
-        move    #>$14b481,y1
-        mpy     y1,x1,a   x:(r1)+,x0    ; a = c*in       ; x0 = y[n-2]
-        mac     x0,y1,a   x:(r1)+,x0    ; += c*y[n-2]    ; x0 = x[n-2]
-        sub     x0,a      x1,x:(r2)-    ; a = y[n]       ; x[n-2] slot <- in
-        move    a,x:(r2)+n2             ; y[n-2] slot <- y[n]; r2 to the next X slot
+        mpy     y1,y0,b           y0,x:(r2)+
+        sub     x0,a              x:(r1)+,x0
+        mac     x0,y1,a
+        sub     x1,b              x:(r1)+,x1
+        mac     y1,x1,b           x:(r6)+,y1
+        move    a,y0
+        mpy     y1,y0,a           y0,x:(r2)+
+        move    b,y0
+        mpy     y1,y0,b           y0,x:(r2)+
+        sub     x0,a              x:(r1)+,x0
+        mac     x0,y1,a
+        sub     x1,b              x:(r1)+,x1
+        mac     y1,x1,b           x:(r6)+,y1
+        move    a,y0
+        mpy     y1,y0,a           y0,x:(r2)+
+        move    b,y0
+        mpy     y1,y0,b           y0,x:(r2)+
+        sub     x0,a              x:(r1)+,x0
+        mac     x0,y1,a
+        sub     x1,b              x:(r1)+,x1
+        mac     y1,x1,b
+        move    a,x:(r2)+
+        move    b,x:(r2)+
+        move    x:(r6)+,y1
+        move    x:(r7+$3d),y0
+        move    x:(r1)+,x0
+        mpy     y1,y0,a           y0,x:(r2)+
+        move    x:(r7+$3e),y0
+        move    x:(r1)+,x1
+        mpy     y1,y0,b           y0,x:(r2)+
+        sub     x0,a              x:(r1)+,x0
+        mac     x0,y1,a
+        sub     x1,b              x:(r1)+,x1
+        mac     y1,x1,b           x:(r6)+,y1
+        move    a,y0
+        mpy     y1,y0,a           y0,x:(r2)+
+        move    b,y0
+        mpy     y1,y0,b           y0,x:(r2)+
+        sub     x0,a              x:(r1)+,x0
+        mac     x0,y1,a
+        sub     x1,b              x:(r1)+,x1
+        mac     y1,x1,b           x:(r6)+,y1
+        move    a,y0
+        mpy     y1,y0,a           y0,x:(r2)+
+        move    b,y0
+        mpy     y1,y0,b           y0,x:(r2)+
+        sub     x0,a              x:(r1)+,x0
+        mac     x0,y1,a
+        sub     x1,b              x:(r1)+,x1
+        mac     y1,x1,b           x:(r6)+,y1
+        move    a,y0
+        mpy     y1,y0,a           y0,x:(r2)+
+        move    b,y0
+        mpy     y1,y0,b           y0,x:(r2)+
+        sub     x0,a              x:(r1)+,x0
+        mac     x0,y1,a
+        sub     x1,b              x:(r1)+,x1
+        mac     y1,x1,b
+        move    a,x:(r2)+
+        move    b,x:(r2)+
+; ---- the sidebands: wet = 2*(I*cos + Q*sin), the direction already in sin.
+; Q = chain B's output (a/b). I = chain A's delayed one sample: its y3 in the
+; OTHER half, eight and nine words on from the pointers' place.
+        move    x:(r7+$2d),y1
         move    a,x1
-; ---- chain B-R section 1: allpass, c = a^2 = 0.7330289323415 ----
-        move    #>$5dd3e4,y1
-        mpy     y1,x1,a   x:(r1)+,x0    ; a = c*in       ; x0 = y[n-2]
-        mac     x0,y1,a   x:(r1)+,x0    ; += c*y[n-2]    ; x0 = x[n-2]
-        sub     x0,a      x1,x:(r2)-    ; a = y[n]       ; x[n-2] slot <- in
-        move    a,x:(r2)+n2             ; y[n-2] slot <- y[n]; r2 to the next X slot
-        move    a,x1
-; ---- chain B-R section 2: allpass, c = a^2 = 0.9453497003291 ----
-        move    #>$790138,y1
-        mpy     y1,x1,a   x:(r1)+,x0    ; a = c*in       ; x0 = y[n-2]
-        mac     x0,y1,a   x:(r1)+,x0    ; += c*y[n-2]    ; x0 = x[n-2]
-        sub     x0,a      x1,x:(r2)-    ; a = y[n]       ; x[n-2] slot <- in
-        move    a,x:(r2)+n2             ; y[n-2] slot <- y[n]; r2 to the next X slot
-        move    a,x1
-; ---- chain B-R section 3: allpass, c = a^2 = 0.9905991566845 ----
-        move    #>$7ecbf4,y1
-        mpy     y1,x1,a   x:(r1)+,x0    ; a = c*in       ; x0 = y[n-2]
-        mac     x0,y1,a   x:(r1)+,x0    ; += c*y[n-2]    ; x0 = x[n-2]
-        sub     x0,a      x1,x:(r2)-    ; a = y[n]       ; x[n-2] slot <- in
-        move    a,x:(r2)+n2             ; y[n-2] slot <- y[n]; r2 to the next X slot
-        move    a,x1
-        move    x1,x0                   ; Q_R
-        move    x:(r7+$2c),y1
+        move    b,y0
+        move    x:(r1+n1),x0
         mpy     x0,y1,a
-        add     y0,a
-        asl     #$1,a,a
-        move    a,x:(r7+$3c)            ; lastwet R
-        move    a,x:(r7+$36)            ; v R
-
+        move    x:(r2+n2),x0
+        mpy     x0,y1,b
+        move    a,x0
+        move    x:(r7+$2c),y1
+        mpy     y1,x1,a           b,x1
+        mpy     y1,y0,b
+        add     x0,a
+        add     x1,b
+        asl     a
+        asl     b
+        move    a,x:(r7+$3b)
+        move    a,x:(r7+$35)
+        move    b,x:(r7+$3c)
+        move    b,x:(r7+$36)
 ; (the sidebands, wet = 2*(I*cos + Q*sin), are formed right after each
 ; channel's B chain above)
 lf_noshift:
@@ -1113,7 +1085,11 @@ lf_noshift:
         lua     (r0+$2),r0              ; the frame advance: one stereo frame, n0 stays 1
 lf_end:
         nop
-        move    n1,x:(r7+$37)           ; the parity carries into the next block
+; the ring's place, and the linear modes back for whoever runs next
+        move    r1,x:(r7+$37)
+        move    #>$ffffff,m1
+        move    #>$ffffff,m2
+        move    #>$ffffff,m6
         rts
 
 ; ---------------------------------------------------------------------------
