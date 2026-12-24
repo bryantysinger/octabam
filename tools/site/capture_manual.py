@@ -351,6 +351,23 @@ def capture_fx(p,r,assignments):
         shot(p,m.name,'main',f'{key}: main parameter page.',r)
 
 
+def capture_rolloff(p, r, assignments):
+    capture_fx(p, r, assignments)
+    enc(p, 1, -101)
+    enc(p, 4, -101)
+    enc(p, 5, 7)                       # HSLP 12DB
+    enc(p, 0, -37)
+    enc(p, 3, 40)
+    shot(p, 'rolloff', 'corners', 'ROLLOFF: the lowpass above, the highpass below; corner, depth, slope.', r)
+    p.chord('func', 'pg_fx1')
+    enc(p, 0, 7)                       # LINK on
+    shot(p, 'rolloff', 'link', 'ROLLOFF setup with LINK on.', r)
+    close(p)
+    enc(p, 0, -54)
+    enc(p, 2, 7)
+    shot(p, 'rolloff', 'linked', 'LINK on: the LP knob is WDTH, in octaves.', r)
+
+
 def capture_void(p, r, assignments):
     capture_fx(p, r, assignments)
     records = json.loads(RECORDS.read_text()) if RECORDS.exists() else {}
@@ -841,7 +858,7 @@ def prepare(remix,project,assignments):
 
 def main():
     ap=argparse.ArgumentParser(description=__doc__)
-    ap.add_argument('groups',nargs='+',choices=['aux-control','seq','core','plocks','features','inserts','bus','extras','machines','probes','midi-scales','midi-loopback','midi-follow','utilities','varispeed','usb','octa303','cxosc','granular','distorx','verberation','devilish','delay-pingpong','morph','free-loop','vibrato','tremolo','resonator','void','drummer','clyps','mushrm','atomizer','sawww','audiomidiout','filler','locks-link','masterless-pickup','microtuning','pickup-window','lfo-waves','lfo-phase-smooth','midi-harmony'])
+    ap.add_argument('groups',nargs='+',choices=['aux-control','seq','core','plocks','features','inserts','bus','extras','machines','probes','midi-scales','midi-loopback','midi-follow','utilities','varispeed','usb','octa303','cxosc','granular','distorx','verberation','devilish','delay-pingpong','morph','free-loop','vibrato','tremolo','rolloff','resonator','void','drummer','clyps','mushrm','atomizer','sawww','audiomidiout','filler','locks-link','masterless-pickup','microtuning','pickup-window','lfo-waves','lfo-phase-smooth','midi-harmony'])
     cfg=Path.home()/'.octabam_project'
     ap.add_argument('--project',default=os.environ.get('OT_PROJECT') or (cfg.read_text().strip() if cfg.is_file() else ''))
     a=ap.parse_args();OUT.mkdir(parents=True,exist_ok=True)
@@ -890,6 +907,7 @@ def main():
         elif group=='devilish':jobs=[('devilish',capture_fx,[(2,'fx2','DEVILISH')])]
         elif group=='delay-pingpong':jobs=[('delay-pingpong',capture_delay_pingpong,[(2,'fx2','DELAY PINGPONG')])]
         elif group=='vibrato':jobs=[('vibrato',capture_fx,[(2,'fx1','VIBRATO')])]
+        elif group=='rolloff':jobs=[('rolloff',capture_rolloff,[(2,'fx1','ROLLOFF')])]
         elif group=='tremolo':jobs=[('tremolo',capture_fx,[(2,'fx1','TREMOLO')])]
         elif group=='resonator':jobs=[('resonator',capture_fx,[(2,'fx1','RESONATOR')])]
         elif group=='void':
@@ -906,7 +924,7 @@ def main():
             print('Booting '+label,flush=True)
             with MenuPort((work/'image.bin').resolve(),(work/'card.img').resolve(),'MANUAL','SCREENS',fn is not capture_audiomidiout,log_path=work/'port.log') as p:
                 p.settle()
-                if fn in (capture_fx, capture_void, capture_fx_named): fn(p,label,assignments)
+                if fn in (capture_fx, capture_void, capture_fx_named, capture_rolloff): fn(p,label,assignments)
                 else: fn(p,label)
 
 
