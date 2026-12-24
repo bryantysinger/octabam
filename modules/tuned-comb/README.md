@@ -128,16 +128,20 @@ stock loop, the on-circle correction and the pole solve). The DSP and
 - **Memory:** two lines of 1,536 words (L at the allocator base, R at
   +1,536), each 1,533 data words and 3 guard words that mirror words 0..2, so
   the four taps never wrap (FX1 bases are not all 2048-aligned: the lines
-  are linear and the write index wraps by compare); the r7 block's $00..$3c;
+  are linear and the write index wraps by compare); the r7 block's $00..$3f;
   a 175-word table (E2 65, LG2, ATN, BLP 33 each, SH
-  11). Code 1,166 words (1,142 before the DC blocker; assembled count to
-  confirm): a remix gives it a run of about 1,320 free words
+  11). Code 1,160 words: a remix gives it a run of about 1,320 free words
   with its table (PLATE REV and SPRING REV together, or COMPRESSOR, LO-FI, DJ
   EQ and COMB FILTER together, which the blocker's 24 words may no longer
-  fit), or 1,166 where the table goes to the stock
+  fit), or 1,160 where the table goes to the stock
   curve bank (with DJ EQ out of the remix).
 
 ## Load
+
+By the cycle model (`tools/build/interlock_scan.py`) an instance costs 199
+cycles a sample with the knobs held, 4.4 % of a core, and about 266, 5.9 %,
+with LP moving every block. The unit figures below are from a heavier version
+of the loop (4.9 % and 6.5 % by the same model).
 
 On the unit (build 99, eight instances, an LFO on LP, the meter settled)
 about 6.5 % of a frame a slot, up from 5.9 % before the input's DC blocker
@@ -150,9 +154,10 @@ about 53 % scaled by the measured rise, under the 95 % limit. Beside other
 effects the remix's bound is COSTS.md's: base + 4 x (dearest FX1 effect) +
 4 x (dearest FX2 effect), with TUNED COMB at 6.5 % a slot.
 
-The sample loop keeps its carried values in address registers, walks the
-lowpass state with a pointer, runs both channels inline and reads most taps
-in parallel slots. The per-block solve runs only when a knob moves, and its
+The sample loop keeps its carried values in address registers and walks its
+state in the order it is touched, as a ring of ten words. The write address
+runs on a ring of its own, base + 3 to base + N + 2, so each wrap is one
+conditional subtract. Both channels run inline. The per-block solve runs only when a knob moves, and its
 cost under modulation is held down by the warm start and the split above.
 
 ## Open
@@ -161,6 +166,6 @@ cost under modulation is held down by the warm start and the split above.
   about the same; further cuts are in the law's two Hermite responses and
   the steps' atan. Sixteen-step divides save little and leave the
   reference's bound.
-- The code size: 1,166 words needs a larger free run than one stock effect
+- The code size: 1,160 words needs a larger free run than one stock effect
   other than the reverbs gives.
 - The top octave's decay: the Hermite's loss off the unit circle.

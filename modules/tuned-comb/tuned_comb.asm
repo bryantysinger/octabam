@@ -34,9 +34,10 @@
 ; the pitch solve is untouched), s = hp + g y, written at the advanced index
 ; (and its guard twin), out = x + m (s - x).
 ;
-; The r7 block ($00..$3f, all zeroed at init):
-;   $00 write index (persistent)    $01 delay d, Q11.12 (persistent)
-;   $02 slope (per block)           $03/$04 L's input DC, high, low (persistent)
+; The r7 block ($00..$3f, zeroed at init, then $00 set):
+;   $00 t, the last address written (persistent; the sample loop's note)
+;   $01 delay d, Q11.12 (persistent)   $02 slope (per block)
+;   $03 PTCH, TUNE or FB moved this block   $04 warm change (per block)
 ;   $05 b    $06 g                  $07 MIX run (persistent)  $08 MIX step
 ;   $09 primed                      $0a line base (init)      $0b FX2 flag (init)
 ;   $0c P table base                $0d P, Q12.11             $0e phi0
@@ -44,14 +45,14 @@
 ;   $13 log2(|g| b)/32              $14 k - 1 (0 or 1)        $15 rho
 ;   $16 psi   $18 lr (persistent)   $19 1/L
 ;   $1a L, Q12.11                   $1b f (the per-block Hermite's)
-;   $1c..$24 scratch (per block)    $25/$26 R's input DC, high, low (persistent)
-
+;   $1c..$24 scratch (per block); the loop's $1d base + N, $1e base + N + 3,
+;            $1f the frame count
+;   $25 the steps pending   $26 b pending   $3c g pending   $3d..$3f b, g, L kept
 ;   $27..$2a the last PTCH/TUNE/LP/FB words   $2b warm steps left   $2c steps this block
 ;   $2d iterating (LP closed)   $2e FB - 64 (2^-16)   $2f lr1 x 128
-;   $30 scratch (per block; the frame count across the loop)
-;   $31..$34 lowpass y L high, L low, R high, R low (persistent)
-;   $35 PTCH, TUNE or FB moved this block   $36 warm change (per block)
-;   $37 the steps pending   $38/$39 b, g pending   $3a..$3c b, g, L kept   $3d..$3f free
+;   $30..$39 the loop's ring, L then R: lowpass y high, low (persistent), g,
+;            the input's DC high, low (persistent)
+;   $3a $3b free
 ;
 ; Every mpy/mac is `x0,y1`, the order dsp_asm encodes signed (AGENTS.md).
 ; AND and ASL leave A2 stale: every value passing through one leaves via a1.
@@ -72,6 +73,9 @@ tq01z:
         move    #>$ffffff,m4
         move    x:(r4),x0
         move    x0,x:(r7+$0a)           ; the line base
+        move    x0,a
+        add     #>$5fd,a
+        move    a1,x:(r7+$00)           ; the write ring's index 0
 ; sub/tst rather than cmp: the cmp-encodes-as-max family (AGENTS.md).
         move    x0,a
         move    #>$4000,x0
@@ -120,7 +124,7 @@ proc:
 ; (b and g held back, the loop keeping last block's b, g and L), the next
 ; the steps and L, which apply b, g and L together; that block reads no
 ; knobs (a move then waits a block).
-        move    x:(r7+$37),a
+        move    x:(r7+$25),a
         tst     a
         bne     tq58_b                  ; the steps of last block's change
         clr     b                       ; the moves, over their limits
@@ -150,7 +154,7 @@ proc:
         abs     a
         asr     #$2,a,a                 ; (4 units: 1)
         add     a,b
-        move    b,x:(r7+$35)            ; PTCH, TUNE or FB: the pitch's setup too
+        move    b,x:(r7+$03)            ; PTCH, TUNE or FB: the pitch's setup too
         move    x:(r6+$2),a
         and     #>$7fff00,a             ; LP
         move    a1,x0
@@ -164,7 +168,7 @@ proc:
         tst     a
         bne     tq45z
         move    #>$7fffff,b             ; unprimed: a cold change
-        move    b,x:(r7+$35)
+        move    b,x:(r7+$03)
 tq45z:
         tst     b
         beq     tq40_same
@@ -174,10 +178,10 @@ tq45z:
         cmp     x0,a                    ; the moves - 1
         move    x:(r7+$2d),x1           ; iterating last block (moves keep the flags)
         tle     x1,b                    ; small: warm if it was iterating
-        move    b,x:(r7+$36)            ; warm
+        move    b,x:(r7+$04)            ; warm
         move    #>$2,a
         sub     b,a                     ; steps: 2 cold, 1 warm ...
-        move    x:(r7+$35),b
+        move    x:(r7+$03),b
         tst     b
         move    #>$2,x0
         tne     x0,a                    ; ... 2 if PTCH, TUNE or FB moved (the split's B block)
@@ -191,27 +195,20 @@ tq40_same:
         move    a1,x:(r7+$2b)
         move    #>$1,x0
         move    x0,x:(r7+$2c)
-        move    r5,a                    ; the table pointers, for the solve:
-        move    a1,r1                   ;   E2 (+0)
-        add     #>$41,a
-        move    a1,r3                   ;   LG2 (+65)
-        add     #>$21,a
-        move    a1,r2                   ;   ATN (+98)
-        add     #>$42,a
-        move    a1,n0                   ;   SH (+164)
-        bra     tq50_iter               ; a warm step: nothing it reads has moved
+        bra     tq31_ptr                ; a warm step: nothing it reads has moved
 tq58_b:
         clr     a
-        move    a,x:(r7+$37)
-        move    x:(r7+$38),x0
+        move    a,x:(r7+$25)
+        move    x:(r7+$26),x0
         move    x0,x:(r7+$05)           ; b and g, held back a block
-        move    x:(r7+$39),x0
+        move    x:(r7+$3c),x0
         move    x0,x:(r7+$06)
+tq31_ptr:
         move    r5,a                    ; the table pointers, for the solve:
         move    a1,r1                   ;   E2 (+0)
         add     #>$41,a
         move    a1,r3                   ;   LG2 (+65)
-        add     #>$21,a
+        add     #$21,a                  ; (6-bit immediate)
         move    a1,r2                   ;   ATN (+98)
         add     #>$42,a
         move    a1,n0                   ;   SH (+164)
@@ -221,16 +218,16 @@ tq41_solve:
         move    a1,r1                   ;   E2 (+0)
         add     #>$41,a
         move    a1,r3                   ;   LG2 (+65)
-        add     #>$21,a
+        add     #$21,a                  ; (6-bit immediate)
         move    a1,r2                   ;   ATN (+98)
         add     #>$42,a
         move    a1,n0                   ;   SH (+164)
         move    x:(r7+$05),x0           ; the loop's b, g and L, kept for a split
-        move    x0,x:(r7+$3a)
+        move    x0,x:(r7+$3d)
         move    x:(r7+$06),x0
-        move    x0,x:(r7+$3b)
+        move    x0,x:(r7+$3e)
         move    x:(r7+$1a),x0
-        move    x0,x:(r7+$3c)
+        move    x0,x:(r7+$3f)
 ; ---- LP: b from BLP (127 is exactly 1: the loop unfiltered), a = 1 - b ----
         move    x:(r7+$0c),a
         add     #>$83,a                 ; BLP at +131
@@ -251,7 +248,7 @@ tq41_solve:
         move    #>$7fffff,a
         sub     x0,a
         move    a,x:(r7+$12)            ; a = 1 - b (0 at LP 127)
-        move    x:(r7+$35),a
+        move    x:(r7+$03),a
         tst     a
         beq     tq44z                   ; only LP moved: P, phis, sin, cos kept
 ; ---- the pitch: S = PTCH << 16 + (TUNE - 64) << 10, in 2^-16 semitones ----
@@ -340,7 +337,7 @@ tq41_solve:
         sub     b,a
         beq     tq46z                   ; k as it was
         clr     a                       ; the octave flips: cold
-        move    a,x:(r7+$36)
+        move    a,x:(r7+$04)
         move    #>$2,x0
         move    x0,x:(r7+$2c)
 tq46z:
@@ -368,7 +365,7 @@ tq44z:
 ; shortens the decay. With LP open the solve is closed-form; with LP closed
 ; the pitch is the iteration's at that gain (two steps cold, then one warm
 ; step a block for six blocks). FB 64: no feedback.
-        move    x:(r7+$36),a
+        move    x:(r7+$04),a
         tst     a
         bne     tq47z                   ; warm: lr kept
         move    a,x:(r7+$18)            ; lr = 0 (the cold start, if capped)
@@ -419,7 +416,7 @@ tq51_dec:
         move    x:(r7+$2f),x0           ; lr1 x 128
         move    x:(r7+$1a),y1           ; L0, Q12.11: L0/4096 as a fraction
         mpy     x0,y1,a                 ; L0 lr1 / 32
-        move    a,x:(r7+$30)
+        move    a,x:(r7+$1c)
         bsr     tq17_herm               ; the read's phase error out of L (LP open: the final L)
         bsr     tq61_S                  ; ... and S where the read now is: its loss a pass
         move    x:(r7+$23),x0           ; re/2
@@ -432,7 +429,7 @@ tq51_dec:
         add     #>$080000,a             ; + 2/32: log2|S|^2 / 32
         asr     #$1,a,a                 ; log2|S| / 32
         move    a1,x0
-        move    x:(r7+$30),a
+        move    x:(r7+$1c),a
         sub     x0,a                    ; log2|g| / 32
         move    #>$fffd0b,x0            ; log2(G_MAX) / 32
         cmp     x0,a
@@ -476,7 +473,7 @@ tq56_sign:
         move    x0,x:(r7+$2d)           ; iterating
         move    #>$6,x0
         move    x0,x:(r7+$2b)           ; warm steps to come
-        move    x:(r7+$36),a
+        move    x:(r7+$04),a
         tst     a
         bne     tq59z                   ; warm: one step from the last lr
         move    a,x:(r7+$18)            ; lr = 0: the cold start
@@ -485,17 +482,17 @@ tq59z:
         tst     a
         beq     tq50_iter               ; the first block: all of it now
         move    x:(r7+$05),x0
-        move    x0,x:(r7+$38)           ; b and g wait for the steps
+        move    x0,x:(r7+$26)           ; b and g wait for the steps
         move    x:(r7+$06),x0
-        move    x0,x:(r7+$39)
-        move    x:(r7+$3a),x0
+        move    x0,x:(r7+$3c)
+        move    x:(r7+$3d),x0
         move    x0,x:(r7+$05)
-        move    x:(r7+$3b),x0
+        move    x:(r7+$3e),x0
         move    x0,x:(r7+$06)
-        move    x:(r7+$3c),x0
+        move    x:(r7+$3f),x0
         move    x0,x:(r7+$1a)           ; the loop keeps last block's b, g and L
         move    #>$1,x0
-        move    x0,x:(r7+$37)           ; the steps next block
+        move    x0,x:(r7+$25)           ; the steps next block
         bra     tq42_kept
 tq50_iter:
         move    x:(r7+$06),a
@@ -569,59 +566,70 @@ tq08z:
         move    #>$1,x0
         move    x0,x:(r7+$09)           ; primed
 ; ---- the sample loop -------------------------------------------------------
-; Loop-carried values live in address registers, so the loop reads none of
-; them back: r3 = d (n3 its slope, stepped by the AGU), r2 = the MIX run (n2
-; its step), n0 = b, n7 = g and n1 = f (both per sample). r1 walks the lowpass state,
-; $31..$34 = y L (high, low), y R (high, low); r5 reads L's four taps then
-; R's ($600 - 3 on), r4 and r6 write L's s and its twin then R's ($600 on).
-; Each sample: i and f from d, j = w - i - 1 (wrapped), the next write index
-; w' and its twin; then each channel inline. Bit-identical to the loop it
-; replaced (one channel routine, state at r7 offsets); README "Load".
-        move    x:(r7+$01),r3           ; d
+; Loop-carried values live in address registers: r3 = d + a bias (n3 its
+; slope, stepped by the AGU), r2 = the MIX run (n2 its step), r4 = the write
+; ring's address. n0 = b, n7 = f (per sample). r1 walks a ring of ten words,
+; $30..$39 (m1 = 9), in the order the loop touches them: y high, y low, g, dc
+; high, dc low, L then R.
+;
+; Addresses. A line's index j = 0..N-1 (N = 1,533) is stored at base + j, and
+; again at base + N + j for j < 3. So t = base + 3 .. base + N + 2 names every
+; index once, and is where the read's newest tap TM sits and where s is
+; written; the second write, at t - N if t >= base + N, else t again, is the
+; word itself for the three guards. r4 holds t (0's t is base + N), r6 the
+; second address. Each is one conditional subtract of N:
+;   TM = t - i + 2 + N, less N if past the ring (r3's bias and r4's step give the 2 + N)
+;   t' = t + 1, less N if past;   r6 = t', less N if t' >= base + N
+; r5 reads L's four taps down from TM, then R's ($600 - 3 on).
+        move    x:(r7+$05),n0           ; b
+        move    x:(r7+$06),x0           ; g, where each channel reads it
+        move    x0,x:(r7+$32)
+        move    x0,x:(r7+$37)
+        move    x:(r7+$0a),a            ; the line base
+        add     #>$5fd,a
+        move    a1,x:(r7+$1d)           ; base + N
+        add     #$3,a
+        move    a1,x:(r7+$1e)           ; base + N + 3: past the ring
+        move    x:(r7+$01),a            ; d
+        sub     #>$5fe000,a             ; less N + 1, Q11.12
+        move    a1,r3
         move    x:(r7+$02),n3           ; its slope
+        move    x:(r7+$00),r4           ; t, the last address written
         move    x:(r7+$07),r2           ; the MIX run
         move    x:(r7+$08),n2           ; its step
-        move    x:(r7+$05),n0           ; b
         move    #>$600,n4
         move    #>$600,n6
         move    #>$603,n5               ; $600 + 3: L's T2 to R's TM
-        lua     (r7+$33),r1             ; (two steps back each sample)
-        move    n7,x:(r7+$30)           ; the frame count, restored below
+        lua     (r7+$30),r1
+        move    #$9,m1
+        move    #$2,n1
+        move    n7,x:(r7+$1f)           ; the frame count, restored below
+        move    (r4)+
         move    (r3)+n3                 ; d for the first sample
-        do      n7,>tq09z               ; (n7 then holds g, reloaded each sample)
-; ---- shared: i, f, j, w' and the twin ------------------------------------
-        move    r3,a                    ; d, Q11.12
-        asr     #$c,a,a                 ; i; d's 12 fraction bits atop a0
-        move    x:(r7+$00),x1           ; w, the last index written
-        move    x:(r7+$06),n7           ; g (do has its count)
+        do      n7,>tq09z
+; ---- shared: f, the taps' address, the write's two ------------------------
+        move    r3,a                    ; d, biased
+        asr     #$c,a,a                 ; i - N - 1; d's 12 fraction bits atop a0
+        move    x:(r7+$1e),y1           ; past the ring
         move    a0,b
+        move    a1,x0
         lsr     b       (r2)+n2         ; f, Q23 (b1); the MIX run steps
-        move    a1,y0                   ; i
-        tfr     x1,a    (r1)-
-        sub     y0,a    (r1)-           ; w - i
-        move    b1,n1                   ; f (after r1's steps: the AGU set)
-        move    #>$5fd,x0               ; N
-        add     #$2,a                   ; j + 3, j = w - i - 1
-        move    x:(r7+$0a),y1           ; the line base
-        tfr     a,b
-        add     x0,b                    ; + N
-        cmp     #$3,a
-        tlt     b,a                     ; j < 0: wrapped
-        add     y1,a                    ; L's TM (the taps read down)
-        clr     b
-        move    a1,r5
-        tfr     x1,a
-        add     #$1,a
-        cmp     x0,a
-        tge     b,a                     ; w' (N -> 0)
-        tfr     a,b
-        move    a1,x:(r7+$00)
-        add     x0,b                    ; w' + N
-        cmp     #$3,a
-        tge     a,b                     ; under 3: the twin at + N; else itself
-        add     y1,a    y:(r5)-,x0      ; TM
-        add     y1,b    y:(r5)-,y0      ; T0
-        move    a1,r4                   ; L's s here
+        move    #>$5fd,x1               ; N
+        move    b1,n7                   ; f (do has its count)
+        move    r4,b                    ; t + 1
+        sub     x0,b                    ; TM + N
+        cmp     y1,b
+        sub     x1,b    ifge            ; TM
+        move    x:(r7+$1d),y0           ; base + N
+        move    b1,r5
+        move    r4,b
+        cmp     y1,b
+        sub     x1,b    ifge            ; t'
+        move    y:(r5)-,x0              ; TM
+        move    b1,r4                   ; L's s here
+        cmp     y0,b
+        sub     x1,b    ifge
+        move    y:(r5)-,y0              ; T0
         move    b1,r6                   ; ... and here
 ; ---- channel L -----------------------------------------------------------
 ; Taps T2 T1 T0 TM, oldest first; the Hermite in eighths (Niemitalo's form):
@@ -632,7 +640,7 @@ tq08z:
 ; in 48 bits; s = hp + g y truncated toward zero (a rounded loop holds a limit
 ; cycle); out = x + m (s - x), the dry as it came.
         move    y:(r5)-,y1              ; T1
-        tfr     y1,a    y:(r5)+n5,b     ; T2; r5 -> R's TM
+        tfr     y1,a    y:(r5)+n5,b     ; T2; r5 -> R
         sub     x0,b                    ; T2 - TM
         sub     x0,a                    ; T1 - TM
         asr     #$4,a,a
@@ -651,10 +659,10 @@ tq08z:
         asr     #$3,a,a
         add     x1,a                    ; + C1
         sub     b,a     b,x0            ; C2; x0 = C3
-        move    n1,y1                   ; f
-        mpy     x0,y1,b                 ; C3 f
-        add     a,b                     ; + C2
-        move    b,x0
+        move    n7,y1                   ; f
+        mac     x0,y1,a                 ; C3 f + C2
+        move    (r3)+n3                 ; d for the next sample
+        move    a,x0
         mpy     x0,y1,a x:(r1)+,b       ; y, high word
         add     x1,a    x:(r1)-,b0      ; + C1; y, low word
         move    x:(r0),x1               ; the dry x
@@ -667,131 +675,132 @@ tq08z:
         move    a,x0                    ; v (limited)
         tfr     x0,a
         sub     b,a                     ; v - y (|.| < 2)
-        asr     #$1,a,a
+        asr     a
         rnd     a
         move    a,x0
-        mpy     x0,y1,a
-        asl     #$1,a,a
-        add     b,a                     ; y + b (v - y), 48 bits
-        move    n7,y1                   ; g
-        move    a1,x:(r1)+
-        move    a0,x:(r1)+
-        move    a,x0                    ; y (limited)
-        move    x:(r7+$03),a            ; the input's DC, high
-        move    x:(r7+$04),a0           ; ... and low
+        mac     x0,y1,b
+        mac     x0,y1,b                 ; y + b (v - y), 48 bits
+        move    b,x:(r1)+               ; (between y and v: in range)
+        move    b0,x:(r1)+
+        move    b,x0                    ; y (limited)
+        move    x:(r1)+,y1              ; g
+        move    x:(r1)+,a               ; the input's DC, high
+        move    x:(r1)+,a0              ; ... and low
         tfr     x1,b                    ; the dry x
         sub     a,b                     ; x - dc
         rnd     b                       ; hp (a floor is a DC the loop holds)
-        move    b,y0                    ; hp (limited)
+        move    (r1)-n1                 ; back to dc high
+        move    b,x1                    ; hp (limited)
         asr     #$a,b,b                 ; hp/1024, exact
         add     b,a                     ; dc += hp/1024, 48 bits
-        move    a1,x:(r7+$03)
-        move    a0,x:(r7+$04)
-        mpy     x0,y1,a
-        add     y0,a                    ; s = hp + g y, 56 bits
-        tfr     a,b                     ; its sign
+        mpy     x0,y1,b                 ; g y
+        move    a1,x:(r1)+
+        move    a0,x:(r1)+
+        add     x1,b                    ; s = hp + g y, 56 bits
+        tfr     b,a
         abs     a
         move    r2,y1                   ; m
         move    a,x1                    ; |s|, floored (and limited)
-        tfr     x1,a
-        neg     a
-        tst     b
-        tge     x1,a                    ; s >= 0: +|s|
-        move    x:(r0),b                ; the dry
-        move    a,x1                    ; s
-        tfr     x1,a    x1,y:(r4)+n4    ; at the next index; r4 -> R
-        sub     b,a
-        asr     #$1,a,a
+        asl     b                       ; carry: s < 0
+        tfr     x1,b
+        neg     b       ifcs            ; s: |s| with its sign back
+        move    x:(r0),a                ; the dry
+        move    b,x1                    ; s
+        move    b,y:(r4)+n4             ; at t'; r4 -> R
+        sub     a,b
+        asr     b
         move    x1,y:(r6)+n6            ; ... and its twin; r6 -> R
-        move    a,x0                    ; (s - x)/2
-        mpy     x0,y1,a
-        asl     #$1,a,a
-        add     b,a     y:(r5)-,x0      ; R's TM
-        move    y:(r5)-,y0              ; R's T0
-        move    a,x:(r0)+ y:(r5)-,y1    ; out L; R's T1
+        move    b,x0                    ; (s - x)/2
+        mac     x0,y1,a
+        mac     x0,y1,a                 ; x + m (s - x)
+        move    y:(r5)-,x0              ; R's TM
 ; ---- channel R: the same -------------------------------------------------
+        move    y:(r5)-,y0              ; T0
+        move    a,x:(r0)+ y:(r5)-,y1    ; out L, r0 to R; T1
         tfr     y1,a    y:(r5),b        ; T2
-        sub     x0,b
-        sub     x0,a
+        sub     x0,b                    ; T2 - TM
+        sub     x0,a                    ; T1 - TM
         asr     #$4,a,a
-        rnd     a
-        asr     #$4,b,b
-        tfr     y0,a    a,x1
-        sub     y1,a
+        rnd     a                       ; C1
+        asr     #$4,b,b                 ; (T2 - TM)/16
+        tfr     y0,a    a,x1            ; x1 = C1
+        sub     y1,a                    ; T0 - T1
         asr     #$4,a,a
-        rnd     a
+        rnd     a                       ; u = (T0 - T1)/16
         add     a,b
         add     a,b
         add     a,b
-        rnd     b
+        rnd     b                       ; C3
         tfr     x0,a
-        sub     y0,a
+        sub     y0,a                    ; TM - T0
         asr     #$3,a,a
-        add     x1,a
-        sub     b,a     b,x0
-        move    n1,y1
-        mpy     x0,y1,b
-        add     a,b
-        move    b,x0
-        mpy     x0,y1,a x:(r1)+,b
-        add     x1,a    x:(r1)-,b0
-        move    x:(r0),x1
+        add     x1,a                    ; + C1
+        sub     b,a     b,x0            ; C2; x0 = C3
+        move    n7,y1                   ; f
+        mac     x0,y1,a                 ; C3 f + C2
+        move    a,x0
+        mpy     x0,y1,a x:(r1)+,b       ; y, high word
+        add     x1,a    x:(r1)-,b0      ; + C1; y, low word
+        move    x:(r0),x1               ; the dry x
         move    a,x0
         mpy     x0,y1,a
         asl     #$3,a,a
-        add     y0,a
+        add     y0,a                    ; + T0 (x 8 first: the same sum)
         rnd     a
-        move    n0,y1
-        move    a,x0
+        move    n0,y1                   ; b
+        move    a,x0                    ; v (limited)
         tfr     x0,a
-        sub     b,a
-        asr     #$1,a,a
+        sub     b,a                     ; v - y (|.| < 2)
+        asr     a
         rnd     a
         move    a,x0
-        mpy     x0,y1,a
-        asl     #$1,a,a
-        add     b,a
-        move    n7,y1
+        mac     x0,y1,b
+        mac     x0,y1,b                 ; y + b (v - y), 48 bits
+        move    b,x:(r1)+               ; (between y and v: in range)
+        move    b0,x:(r1)+
+        move    b,x0                    ; y (limited)
+        move    x:(r1)+,y1              ; g
+        move    x:(r1)+,a               ; the input's DC, high
+        move    x:(r1)+,a0              ; ... and low
+        tfr     x1,b                    ; the dry x
+        sub     a,b                     ; x - dc
+        rnd     b                       ; hp (a floor is a DC the loop holds)
+        move    (r1)-n1                 ; back to dc high
+        move    b,x1                    ; hp (limited)
+        asr     #$a,b,b                 ; hp/1024, exact
+        add     b,a                     ; dc += hp/1024, 48 bits
+        mpy     x0,y1,b                 ; g y
         move    a1,x:(r1)+
-        move    a0,x:(r1)-              ; (r1 back to y R; L's two steps below)
-        move    a,x0
-        move    x:(r7+$25),a            ; R's input DC
-        move    x:(r7+$26),a0
-        tfr     x1,b
-        sub     a,b
-        rnd     b
-        move    b,y0
-        asr     #$a,b,b
-        add     b,a
-        move    a1,x:(r7+$25)
-        move    a0,x:(r7+$26)
-        mpy     x0,y1,a
-        add     y0,a
-        tfr     a,b
+        move    a0,x:(r1)+
+        add     x1,b                    ; s = hp + g y, 56 bits
+        tfr     b,a
         abs     a
-        move    r2,y1
-        move    a,x1
-        tfr     x1,a
-        neg     a
-        tst     b
-        tge     x1,a
-        move    x:(r0),b
-        move    a,x1
-        tfr     x1,a    x1,y:(r4)
-        sub     b,a
-        asr     #$1,a,a
-        move    x1,y:(r6)
-        move    a,x0
-        mpy     x0,y1,a
-        asl     #$1,a,a
-        add     b,a
-        move    (r3)+n3                 ; d for the next sample
+        move    r2,y1                   ; m
+        move    a,x1                    ; |s|, floored (and limited)
+        asl     b                       ; carry: s < 0
+        tfr     x1,b
+        neg     b       ifcs            ; s: |s| with its sign back
+        move    x:(r0),a                ; the dry
+        move    b,x1                    ; s
+        move    b,y:(r4)-n4             ; at t'; r4 back to L
+        sub     a,b
+        asr     b
+        move    x1,y:(r6)               ; ... and its twin
+        move    b,x0                    ; (s - x)/2
+        mac     x0,y1,a
+        mac     x0,y1,a                 ; x + m (s - x)
+        move    (r4)+                   ; t + 1, for the next sample
         move    a,x:(r0)+               ; out R
 tq09z:
         move    (r3)-n3                 ; (one step past)
-        move    r3,x:(r7+$01)
+        move    r3,a
+        add     #>$5fe000,a
+        move    a1,x:(r7+$01)
         move    r2,x:(r7+$07)
-        move    x:(r7+$30),n7           ; the frame count back
+        move    x:(r7+$1f),n7
+        move    (r4)-
+        move    r4,x:(r7+$00)
+        move    #>$ffffff,m1
         move    #>$ffffff,m5
 tq99_dry:
         rts
